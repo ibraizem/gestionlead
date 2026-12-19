@@ -12,10 +12,21 @@
     "dev:web": "bun --cwd apps/web run dev",
     "build": "bun --cwd apps/api run build && bun --cwd apps/web run build",
     "test": "bun --cwd apps/api run test",
+    "db:generate": "bun --cwd apps/api run db:generate",
+    "db:migrate": "bun --cwd apps/api run db:migrate",
+    "db:deploy": "bun --cwd apps/api run db:deploy",
+    "db:seed": "bun --cwd apps/api run db:seed",
+    "db:pg:generate": "bun --cwd apps/api run db:pg:generate",
+    "db:pg:migrate": "bun --cwd apps/api run db:pg:migrate",
+    "db:pg:deploy": "bun --cwd apps/api run db:pg:deploy",
     "legacy:start": "node --disable-warning=ExperimentalWarning server.mjs",
     "legacy:test": "node --disable-warning=ExperimentalWarning --test"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "prisma": "6"
+  },
+  "dependencies": {
+    "@prisma/client": "6"
   }
 }

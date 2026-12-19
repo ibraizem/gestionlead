@@ -8,6 +8,10 @@
   padding: 28px 0 56px;
 }
 
+.shell-agent {
+  width: min(1540px, calc(100% - 32px));
+}
+
 .topbar {
   display: flex;
   align-items: center;

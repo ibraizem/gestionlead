@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import LeadsWorkspace from './LeadsWorkspace'
+import AgentWorkspace from './agent/AgentWorkspace'
 import './App.css'
 
 type Role = 'admin' | 'manager' | 'agent'
@@ -181,7 +182,7 @@ function App() {
   }
 
   return (
-    <main className="shell">
+    <main className={state.kind === 'authenticated' && state.user.role === 'agent' ? 'shell shell-agent' : 'shell'}>
       <header className="topbar">
         <div>
           <p className="eyebrow">The Wave · Pilotage & appels</p>
@@ -319,8 +320,19 @@ function App() {
             </button>
           </section>
           {formMessage && <p className="form-message global-message" role="alert">{formMessage}</p>}
-          <LeadsWorkspace user={state.user} csrf={state.csrf} />
-          {state.user.role === 'admin' && <AdminUsersPanel csrf={state.csrf} />}
+          {state.user.role === 'agent' ? (
+            <AgentWorkspace
+              user={state.user}
+              csrf={state.csrf}
+              onLogout={() => void logout()}
+              logoutPending={formPending}
+            />
+          ) : (
+            <>
+              <LeadsWorkspace user={state.user} csrf={state.csrf} />
+              {state.user.role === 'admin' && <AdminUsersPanel csrf={state.csrf} />}
+            </>
+          )}
         </>
       )}
     </main>

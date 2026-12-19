@@ -3,6 +3,10 @@
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+.env*
+!.env.example
+apps/api/.env
+apps/api/.env.local
 node_modules/
 **/dist/
 *.tsbuildinfo

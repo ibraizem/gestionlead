@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
   Req,
 } from '@nestjs/common';
@@ -21,6 +22,11 @@ export class LeadsController {
   @Get('statuses')
   listStatuses(@Req() request: Request) {
     return this.leadsService.listStatuses(request);
+  }
+
+  @Get('callbacks/today')
+  listCallbacksToday(@Req() request: Request) {
+    return this.leadsService.listCallbacksToday(request);
   }
 
   @Get('overview')
@@ -71,6 +77,33 @@ export class LeadsController {
     return this.leadsService.cancelCall(request, leadId, callId);
   }
 
+  @Post('leads/:id/calls/:callId/telephony/answered')
+  confirmTelephonyAnswered(
+    @Req() request: Request,
+    @Param('id') leadId: string,
+    @Param('callId') callId: string,
+  ) {
+    return this.leadsService.confirmTelephonyAnswered(request, leadId, callId);
+  }
+
+  @Post('leads/:id/calls/:callId/telephony/ended')
+  confirmTelephonyEnded(
+    @Req() request: Request,
+    @Param('id') leadId: string,
+    @Param('callId') callId: string,
+  ) {
+    return this.leadsService.confirmTelephonyEnded(request, leadId, callId);
+  }
+
+  @Post('leads/:id/calls/:callId/hangup')
+  hangupCall(
+    @Req() request: Request,
+    @Param('id') leadId: string,
+    @Param('callId') callId: string,
+  ) {
+    return this.leadsService.hangupCall(request, leadId, callId);
+  }
+
   @Post('leads/:id/notes')
   addNote(
     @Req() request: Request,
@@ -78,5 +111,23 @@ export class LeadsController {
     @Body() body: unknown,
   ) {
     return this.leadsService.addNote(request, leadId, body);
+  }
+
+  @Post('leads/:id/callbacks')
+  scheduleCallback(
+    @Req() request: Request,
+    @Param('id') leadId: string,
+    @Body() body: unknown,
+  ) {
+    return this.leadsService.scheduleCallback(request, leadId, body);
+  }
+
+  @Patch('leads/:id')
+  updateLead(
+    @Req() request: Request,
+    @Param('id') leadId: string,
+    @Body() body: unknown,
+  ) {
+    return this.leadsService.updateLead(request, leadId, body);
   }
 }

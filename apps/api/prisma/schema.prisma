@@ -1,0 +1,259 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                 String   @id @default(cuid())
+  name               String
+  email              String   @unique
+  passwordHash       String
+  mustChangePassword Boolean  @default(true)
+  role               String
+  team               String?
+  sipExtension       String?
+  active             Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  agentAssignments CampaignAgent[]
+  assignedLeads    CampaignLead[]  @relation("LeadAgent")
+  calls            Call[]
+  qualifications   Qualification[]
+  callbacks        Callback[]
+  stateLogs        AgentStateLog[]
+  auditEntries     AuditLog[]
+  leadLocks        Lead[]          @relation("LeadLock")
+
+  @@index([role, active])
+  @@index([team])
+}
+
+model Campaign {
+  id               String   @id @default(cuid())
+  name             String
+  status           String   @default("draft")
+  mode             String   @default("preview")
+  hours            String?
+  scriptMarkdown   String   @default("")
+  retryRules       String
+  wrapUpSeconds    Int      @default(30)
+  consentRequired  Boolean  @default(false)
+  recordingEnabled Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  agents    CampaignAgent[]
+  leads     CampaignLead[]
+  statuses  CampaignStatusConfig[]
+  calls     Call[]
+  callbacks Callback[]
+
+  @@index([status, mode])
+}
+
+model CampaignAgent {
+  campaignId String
+  agentId    String
+  addedAt    DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  agent    User     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, agentId])
+  @@index([agentId])
+}
+
+model Lead {
+  id               String    @id @default(cuid())
+  name             String
+  phone            String
+  phoneSecondary   String?
+  normalizedPhones String    @default("[]")
+  email            String?
+  postalCode       String?
+  address          String?
+  currentProvider  String?
+  housing          String?
+  fiberInterest    String?
+  fiberEligibility String?
+  age              Int?
+  receivedAt       DateTime  @default(now())
+  data             String    @default("{}")
+  attempts         Int       @default(0)
+  nextAttemptAt    DateTime?
+  lockedById       String?
+  lockedUntil      DateTime?
+  consentAt        DateTime?
+  recordingConsent Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  lockedBy      User?          @relation("LeadLock", fields: [lockedById], references: [id])
+  campaignLeads CampaignLead[]
+  calls         Call[]
+  callbacks     Callback[]
+  dncEntries    DncEntry[]
+
+  @@index([nextAttemptAt])
+  @@index([lockedById, lockedUntil])
+  @@index([phone])
+}
+
+model CampaignLead {
+  id              String    @id @default(cuid())
+  campaignId      String
+  leadId          String
+  assignedAgentId String?
+  position        Int       @default(0)
+  statusCode      String?
+  subStatus       String?
+  comment         String?
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  lead          Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  assignedAgent User?    @relation("LeadAgent", fields: [assignedAgentId], references: [id])
+
+  @@unique([campaignId, leadId])
+  @@index([campaignId, assignedAgentId, nextAttemptAt])
+  @@index([campaignId, nextAttemptAt, position])
+}
+
+model CampaignStatusConfig {
+  id              String  @id @default(cuid())
+  campaignId      String
+  code            String
+  label           String
+  color           String
+  final           Boolean
+  retry           Boolean
+  countsConnected Boolean
+  position        Int
+  subMotifs       String  @default("[]")
+  active          Boolean @default(true)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  calls    Call[]
+
+  @@unique([campaignId, code])
+  @@index([campaignId, position])
+}
+
+model Call {
+  id               String    @id @default(cuid())
+  campaignId       String?
+  leadId           String
+  agentId          String
+  statusConfigId   String?
+  startedAt        DateTime
+  ringingAt        DateTime?
+  answeredAt       DateTime?
+  endedAt          DateTime?
+  durationSeconds  Int       @default(0)
+  technicalResult  String
+  provider         String
+  providerCallId   String?
+  recordingConsent Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+
+  campaign      Campaign?             @relation(fields: [campaignId], references: [id])
+  lead          Lead                  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  agent         User                  @relation(fields: [agentId], references: [id])
+  statusConfig  CampaignStatusConfig? @relation(fields: [statusConfigId], references: [id])
+  qualification Qualification?
+
+  @@index([campaignId, startedAt])
+  @@index([agentId, startedAt])
+  @@index([leadId, startedAt])
+  @@index([providerCallId])
+}
+
+model Qualification {
+  id         String   @id @default(cuid())
+  callId     String   @unique
+  statusCode String
+  subStatus  String?
+  comment    String?
+  agentId    String
+  createdAt  DateTime @default(now())
+
+  call  Call @relation(fields: [callId], references: [id], onDelete: Cascade)
+  agent User @relation(fields: [agentId], references: [id])
+
+  @@index([statusCode])
+  @@index([agentId, createdAt])
+}
+
+model Callback {
+  id          String    @id @default(cuid())
+  leadId      String
+  campaignId  String?
+  agentId     String?
+  scope       String
+  scheduledAt DateTime
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  lead     Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  campaign Campaign? @relation(fields: [campaignId], references: [id])
+  agent    User?     @relation(fields: [agentId], references: [id])
+
+  @@index([scope, scheduledAt])
+  @@index([agentId, scheduledAt])
+  @@index([leadId, scheduledAt])
+}
+
+model AgentStateLog {
+  id         String   @id @default(cuid())
+  agentId    String
+  campaignId String?
+  state      String
+  reason     String?
+  at         DateTime @default(now())
+
+  agent User @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, at])
+  @@index([campaignId, at])
+}
+
+model DncEntry {
+  id              String    @id @default(cuid())
+  phone           String
+  normalizedPhone String
+  source          String?
+  reason          String?
+  leadId          String?
+  createdAt       DateTime  @default(now())
+  expiresAt       DateTime?
+
+  lead Lead? @relation(fields: [leadId], references: [id])
+
+  @@unique([normalizedPhone])
+  @@index([phone])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  details    String   @default("{}")
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+}

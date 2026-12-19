@@ -2,13 +2,22 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
+import type { Subscription } from 'rxjs';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthService, SafeUser } from '../auth/auth.service.js';
+import { TelephonyProvider } from '../telephony/telephony.provider.js';
+import type { TelephonyCallEvent } from '../telephony/telephony.provider.js';
+import { AgentRealtimeService } from '../agents/agent-realtime.service.js';
+import { AgentStateService } from '../agents/agent-state.service.js';
 
 type LeadRow = {
   id: string;
@@ -42,6 +51,13 @@ type CallRow = {
   substatus: string;
   comment: string;
   cancelled: number;
+  telephony_provider: string;
+  telephony_call_id: string | null;
+  telephony_result: string | null;
+  ringing_at: number | null;
+  answered_at: number | null;
+  ended_at: number | null;
+  duration_seconds: number;
 };
 
 type NoteRow = {
@@ -53,11 +69,64 @@ type NoteRow = {
 };
 
 @Injectable()
-export class LeadsService {
+export class LeadsService implements OnModuleDestroy {
+  private readonly logger = new Logger(LeadsService.name);
+  private readonly telephonySubscription?: Subscription;
+  private readonly dialingCallRecords = new Set<string>();
+  private readonly queuedTelephonyEvents = new Map<string, TelephonyCallEvent[]>();
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly authService: AuthService,
-  ) {}
+    @Optional() @Inject(TelephonyProvider) private readonly telephonyProvider?: TelephonyProvider,
+    @Optional() private readonly realtime?: AgentRealtimeService,
+    @Optional() private readonly agentStateService?: AgentStateService,
+  ) {
+    if (telephonyProvider) {
+      this.telephonySubscription = telephonyProvider.events.subscribe((event) => {
+        const stateByEvent: Partial<Record<TelephonyCallEvent['type'], 'RINGING' | 'IN_CALL' | 'WRAP_UP'>> = {
+          ringing: 'RINGING',
+          answered: 'IN_CALL',
+          ended: 'WRAP_UP',
+          failed: 'WRAP_UP',
+        };
+        const nextAgentState = stateByEvent[event.type];
+        if (nextAgentState && this.agentStateService) {
+          void this.agentStateService
+            .transitionSystem(event.meta.agentId, nextAgentState)
+            .catch((error: unknown) => this.logTelephonyPersistenceError(error));
+        }
+        this.realtime?.publish({
+          event: 'telephony.call',
+          agentId: event.meta.agentId,
+          payload: {
+            type: event.type,
+            callId: event.callId,
+            leadId: event.meta.leadId,
+            timestamp: event.timestamp,
+            ...(event.type === 'ended'
+              ? { durationSeconds: event.durationSeconds, cause: event.cause }
+              : {}),
+            ...(event.type === 'failed' ? { cause: event.cause } : {}),
+          },
+        });
+        const callRecordId = event.meta.callRecordId;
+        if (callRecordId && this.dialingCallRecords.has(callRecordId)) {
+          const queued = this.queuedTelephonyEvents.get(callRecordId) ?? [];
+          queued.push(event);
+          this.queuedTelephonyEvents.set(callRecordId, queued);
+          return;
+        }
+        void this.persistTelephonyEvent(event).catch((error: unknown) => {
+          this.logTelephonyPersistenceError(error);
+        });
+      });
+    }
+  }
+
+  onModuleDestroy(): void {
+    this.telephonySubscription?.unsubscribe();
+  }
 
   async listLeads(request: Request) {
     const user = (await this.authService.requireSession(request)).user;
@@ -68,9 +137,15 @@ export class LeadsService {
        FROM leads l
        LEFT JOIN statuses s ON s.code = l.status_code
        LEFT JOIN users u ON u.id = l.assigned_to
-       ${user.role === 'agent' ? 'WHERE l.assigned_to = ?' : ''}
+       ${user.role === 'agent'
+         ? `WHERE (l.assigned_to = ? OR EXISTS (
+              SELECT 1 FROM callbacks cb
+              WHERE cb.lead_id = l.id AND cb.completed_at IS NULL
+                AND (cb.scope = 'global' OR cb.agent_id = ?)
+            ))`
+         : ''}
        ORDER BY COALESCE(l.callback_at, l.received_at), l.received_at DESC`,
-      user.role === 'agent' ? [user.id] : [],
+      user.role === 'agent' ? [user.id, user.id] : [],
     )) as LeadRow[];
     return this.serializeLeads(rows);
   }
@@ -309,6 +384,12 @@ export class LeadsService {
     if (lead.status_code && lead.status_kind === 'final') {
       throw new ConflictException('Ce lead est clôturé et ne peut plus être appelé.');
     }
+    if (this.telephonyProvider && this.agentStateService) {
+      const state = await this.agentStateService.getCurrentState(user.id);
+      if (state.state !== 'AVAILABLE') {
+        throw new ConflictException('Passez à l’état Disponible avant de lancer un appel.');
+      }
+    }
     const id = randomUUID();
     const startedAt = Date.now();
     try {
@@ -337,7 +418,121 @@ export class LeadsService {
       }
       throw error;
     }
-    return { id, startedAt };
+    if (!this.telephonyProvider) return { id, startedAt };
+    this.dialingCallRecords.add(id);
+    try {
+      await this.agentStateService?.transitionSystem(user.id, 'DIALING');
+      const telephony = await this.telephonyProvider.dial('', lead.phone, {
+        agentId: user.id,
+        leadId,
+        callRecordId: id,
+      });
+      await this.dataSource.query(
+        'UPDATE calls SET telephony_provider = ?, telephony_call_id = ? WHERE id = ?',
+        [telephony.provider, telephony.callId, id],
+      );
+      this.dialingCallRecords.delete(id);
+      const queuedEvents = this.queuedTelephonyEvents.get(id) ?? [];
+      this.queuedTelephonyEvents.delete(id);
+      for (const event of queuedEvents) {
+        try {
+          await this.persistTelephonyEvent(event);
+        } catch (error) {
+          this.logTelephonyPersistenceError(error);
+        }
+      }
+      return { id, startedAt, telephony };
+    } catch (error) {
+      this.dialingCallRecords.delete(id);
+      this.queuedTelephonyEvents.delete(id);
+      if (this.agentStateService) {
+        try {
+          const state = await this.agentStateService.getCurrentState(user.id);
+          if (state.state === 'DIALING') {
+            await this.agentStateService.transitionSystem(user.id, 'WRAP_UP');
+            this.agentStateService.scheduleWrapUp(user.id);
+          }
+        } catch (stateError) {
+          this.logTelephonyPersistenceError(stateError);
+        }
+      }
+      try {
+        await this.dataSource.query(
+          'UPDATE calls SET finished_at = ?, cancelled = 1 WHERE id = ? AND finished_at IS NULL',
+          [Date.now(), id],
+        );
+      } catch (cleanupError) {
+        this.logger.error(
+          'Unable to close a call after the telephony provider failed.',
+          cleanupError instanceof Error ? cleanupError.stack : undefined,
+        );
+      }
+      throw error;
+    }
+  }
+
+  async listCallbacksToday(request: Request) {
+    const user = (await this.authService.requireSession(request)).user;
+    const now = new Date();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfTomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+    const rows = (await this.dataSource.query(
+      `SELECT c.id, c.lead_id AS leadId, c.agent_id AS agentId, c.scope,
+        c.scheduled_at AS scheduledAt, l.name, l.phone
+       FROM callbacks c JOIN leads l ON l.id = c.lead_id
+       WHERE c.completed_at IS NULL AND c.scheduled_at < ?
+         AND (c.scope = 'global' OR c.agent_id = ?)
+       ORDER BY c.scheduled_at, l.name COLLATE NOCASE`,
+      [startOfTomorrow, user.id],
+    )) as Array<{
+      id: string;
+      leadId: string;
+      agentId: string | null;
+      scope: 'personal' | 'global';
+      scheduledAt: number;
+      name: string;
+      phone: string;
+    }>;
+    return rows.map((row) => ({
+      ...row,
+      dueToday: row.scheduledAt >= startOfDay,
+    }));
+  }
+
+  async scheduleCallback(request: Request, leadId: string, input: unknown) {
+    const user = (await this.authService.requireSession(request, true)).user;
+    await this.getLeadForUser(leadId, user);
+    const body = this.asObject(input);
+    const scheduledAt = this.callbackAt(body.scheduledAt);
+    const scope = body.scope;
+    if (!scheduledAt || scheduledAt <= Date.now()) {
+      throw new BadRequestException('Choisissez une date de rappel située dans le futur.');
+    }
+    if (scope !== 'personal' && scope !== 'global') {
+      throw new BadRequestException('Choisissez un rappel personnel ou partagé.');
+    }
+
+    const id = randomUUID();
+    const agentId = scope === 'personal' ? user.id : null;
+    const createdAt = Date.now();
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        `INSERT INTO callbacks
+          (id, lead_id, agent_id, scope, scheduled_at, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, leadId, agentId, scope, scheduledAt, user.id, createdAt],
+      );
+      await manager.query(
+        'UPDATE leads SET callback_at = ?, updated_at = ? WHERE id = ?',
+        [scheduledAt, createdAt, leadId],
+      );
+      await this.audit(manager, user.id, 'callback.create', 'callback', id, {
+        leadId,
+        scope,
+        scheduledAt,
+      });
+    });
+    return { id, leadId, agentId, scope, scheduledAt, createdAt };
   }
 
   async finishCall(request: Request, leadId: string, callId: string, input: unknown) {
@@ -360,18 +555,26 @@ export class LeadsService {
     }
     const substatus = this.cleanText(body.substatus, 100);
     const comment = this.cleanText(body.comment, 2000);
+    let telephonyCall = false;
 
     await this.dataSource.transaction(async (manager) => {
       const rows = (await manager.query(
-        'SELECT id, actor_id, finished_at FROM calls WHERE id = ? AND lead_id = ?',
+        `SELECT id, actor_id, finished_at, telephony_provider
+         FROM calls WHERE id = ? AND lead_id = ?`,
         [callId, leadId],
-      )) as Array<{ id: string; actor_id: string; finished_at: number | null }>;
+      )) as Array<{
+        id: string;
+        actor_id: string;
+        finished_at: number | null;
+        telephony_provider: string;
+      }>;
       const call = rows[0];
       if (!call) throw new NotFoundException('Appel introuvable.');
       if (call.actor_id !== user.id) {
         throw new ForbiddenException('Seul le membre ayant démarré cet appel peut le clôturer.');
       }
       if (call.finished_at) throw new ConflictException('Cet appel a déjà été clôturé.');
+      telephonyCall = call.telephony_provider !== 'none';
 
       const now = Date.now();
       await manager.query(
@@ -383,28 +586,85 @@ export class LeadsService {
         'UPDATE leads SET status_code = ?, callback_at = ?, updated_at = ? WHERE id = ?',
         [statusCode, status.kind === 'retry' ? callbackAt : null, now, leadId],
       );
+      await manager.query(
+        `UPDATE callbacks SET completed_at = ?
+         WHERE lead_id = ? AND completed_at IS NULL
+           AND (scope = 'global' OR agent_id = ?)`,
+        [now, leadId, user.id],
+      );
+      if (status.kind === 'retry' && callbackAt) {
+        const scope = body.callbackScope === 'global' ? 'global' : 'personal';
+        await manager.query(
+          `INSERT INTO callbacks
+            (id, lead_id, agent_id, scope, scheduled_at, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            randomUUID(),
+            leadId,
+            scope === 'personal' ? user.id : null,
+            scope,
+            callbackAt,
+            user.id,
+            now,
+          ],
+        );
+      }
       await this.audit(manager, user.id, 'call.finish', 'call', callId, {
         leadId,
         statusCode,
       });
     });
+    if (telephonyCall && this.agentStateService) {
+      await this.agentStateService.transitionSystem(user.id, 'WRAP_UP');
+      this.agentStateService.scheduleWrapUp(user.id);
+    }
     return { ok: true };
   }
 
   async cancelCall(request: Request, leadId: string, callId: string) {
     const user = (await this.authService.requireSession(request, true)).user;
     await this.getLeadForUser(leadId, user);
+    const rows = (await this.dataSource.query(
+      `SELECT actor_id, finished_at, telephony_call_id, ended_at
+       FROM calls WHERE id = ? AND lead_id = ?`,
+      [callId, leadId],
+    )) as Array<{
+      actor_id: string;
+      finished_at: number | null;
+      telephony_call_id: string | null;
+      ended_at: number | null;
+    }>;
+    const call = rows[0];
+    if (!call) throw new NotFoundException('Appel introuvable.');
+    if (call.actor_id !== user.id) {
+      throw new ForbiddenException('Seul le membre ayant démarré cet appel peut l’interrompre.');
+    }
+    if (call.finished_at) throw new ConflictException('Cet appel est déjà clôturé.');
+    if (call.telephony_call_id && !call.ended_at && this.telephonyProvider) {
+      await this.telephonyProvider.hangup(call.telephony_call_id);
+    }
+
+    let telephonyCall = false;
     await this.dataSource.transaction(async (manager) => {
       const rows = (await manager.query(
-        'SELECT id, actor_id, finished_at FROM calls WHERE id = ? AND lead_id = ?',
+        `SELECT id, actor_id, finished_at, telephony_provider, telephony_call_id, ended_at
+         FROM calls WHERE id = ? AND lead_id = ?`,
         [callId, leadId],
-      )) as Array<{ id: string; actor_id: string; finished_at: number | null }>;
+      )) as Array<{
+        id: string;
+        actor_id: string;
+        finished_at: number | null;
+        telephony_provider: string;
+        telephony_call_id: string | null;
+        ended_at: number | null;
+      }>;
       const call = rows[0];
       if (!call) throw new NotFoundException('Appel introuvable.');
       if (call.actor_id !== user.id) {
         throw new ForbiddenException('Seul le membre ayant démarré cet appel peut l’interrompre.');
       }
       if (call.finished_at) throw new ConflictException('Cet appel est déjà clôturé.');
+      telephonyCall = call.telephony_provider !== 'none';
       await manager.query(
         'UPDATE calls SET finished_at = ?, cancelled = 1 WHERE id = ? AND finished_at IS NULL',
         [Date.now(), callId],
@@ -413,6 +673,98 @@ export class LeadsService {
         leadId,
       });
     });
+    if (telephonyCall && this.agentStateService) {
+      await this.agentStateService.transitionSystem(user.id, 'WRAP_UP');
+      this.agentStateService.scheduleWrapUp(user.id);
+    }
+    return { ok: true };
+  }
+
+  async confirmTelephonyAnswered(request: Request, leadId: string, callId: string) {
+    const user = (await this.authService.requireSession(request, true)).user;
+    await this.getLeadForUser(leadId, user);
+    if (!this.telephonyProvider?.confirmAnswered) {
+      throw new ConflictException('La confirmation manuelle n’est pas disponible pour ce provider.');
+    }
+    const call = await this.getOwnedTelephonyCall(leadId, callId, user.id);
+    if (call.answered_at) throw new ConflictException('Cet appel est déjà confirmé comme décroché.');
+    const telephonyCallId = call.telephony_call_id;
+    if (!telephonyCallId) throw new ConflictException('Aucun identifiant téléphonique n’est associé à cet appel.');
+    this.telephonyProvider.confirmAnswered(telephonyCallId);
+    await this.agentStateService?.transitionSystem(user.id, 'IN_CALL');
+    return { ok: true };
+  }
+
+  async confirmTelephonyEnded(request: Request, leadId: string, callId: string) {
+    const user = (await this.authService.requireSession(request, true)).user;
+    await this.getLeadForUser(leadId, user);
+    if (!this.telephonyProvider?.confirmEnded) {
+      throw new ConflictException('La confirmation manuelle n’est pas disponible pour ce provider.');
+    }
+    const call = await this.getOwnedTelephonyCall(leadId, callId, user.id);
+    if (call.ended_at) throw new ConflictException('Cet appel est déjà confirmé comme terminé.');
+    const durationSeconds = call.answered_at
+      ? Math.max(0, Math.floor((Date.now() - call.answered_at) / 1000))
+      : 0;
+    const telephonyCallId = call.telephony_call_id;
+    if (!telephonyCallId) throw new ConflictException('Aucun identifiant téléphonique n’est associé à cet appel.');
+    this.telephonyProvider.confirmEnded(telephonyCallId, 'agent_hangup', durationSeconds);
+    await this.agentStateService?.transitionSystem(user.id, 'WRAP_UP');
+    this.agentStateService?.scheduleWrapUp(user.id);
+    return { ok: true };
+  }
+
+  private async getOwnedTelephonyCall(leadId: string, callId: string, agentId: string) {
+    const rows = (await this.dataSource.query(
+      `SELECT actor_id, finished_at, telephony_call_id, answered_at, ended_at
+       FROM calls WHERE id = ? AND lead_id = ?`,
+      [callId, leadId],
+    )) as Array<{
+      actor_id: string;
+      finished_at: number | null;
+      telephony_call_id: string | null;
+      answered_at: number | null;
+      ended_at: number | null;
+    }>;
+    const call = rows[0];
+    if (!call) throw new NotFoundException('Appel introuvable.');
+    if (call.actor_id !== agentId) {
+      throw new ForbiddenException('Seul le membre ayant démarré cet appel peut le confirmer.');
+    }
+    if (call.finished_at) throw new ConflictException('Cet appel est déjà clôturé.');
+    if (!call.telephony_call_id) {
+      throw new ConflictException('Aucun identifiant téléphonique n’est associé à cet appel.');
+    }
+    return call;
+  }
+
+  async hangupCall(request: Request, leadId: string, callId: string) {
+    const user = (await this.authService.requireSession(request, true)).user;
+    await this.getLeadForUser(leadId, user);
+    if (!this.telephonyProvider) {
+      throw new ConflictException('Aucun provider téléphonique n’est configuré.');
+    }
+    const rows = (await this.dataSource.query(
+      `SELECT actor_id, finished_at, telephony_call_id, ended_at
+       FROM calls WHERE id = ? AND lead_id = ?`,
+      [callId, leadId],
+    )) as Array<{
+      actor_id: string;
+      finished_at: number | null;
+      telephony_call_id: string | null;
+      ended_at: number | null;
+    }>;
+    const call = rows[0];
+    if (!call) throw new NotFoundException('Appel introuvable.');
+    if (call.actor_id !== user.id) {
+      throw new ForbiddenException('Seul le membre ayant démarré cet appel peut le raccrocher.');
+    }
+    if (call.finished_at) throw new ConflictException('Cet appel est déjà clôturé.');
+    if (call.ended_at) throw new ConflictException('L’appel téléphonique est déjà terminé.');
+    if (!call.telephony_call_id) {
+      throw new ConflictException('Aucun identifiant téléphonique n’est associé à cet appel.');
+    }
+    await this.telephonyProvider.hangup(call.telephony_call_id);
     return { ok: true };
   }
 
@@ -434,6 +786,50 @@ export class LeadsService {
     return { id, createdAt, actorName: user.name, body: note };
   }
 
+  async updateLead(request: Request, leadId: string, input: unknown) {
+    const user = (await this.authService.requireSession(request, true)).user;
+    const lead = await this.getLeadForUser(leadId, user);
+    const body = this.asObject(input);
+    const name = body.name === undefined ? lead.name : this.cleanText(body.name, 200);
+    const email = body.email === undefined ? lead.email : this.cleanText(body.email, 254);
+    const phone = body.phone === undefined ? lead.phone : this.normalizePhone(body.phone);
+    if (!name || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || !phone) {
+      throw new BadRequestException('Vérifiez le nom, l’adresse e-mail et le numéro.');
+    }
+
+    const extraData = body.data === undefined ? {} : this.asObject(body.data);
+    if (Object.keys(extraData).length > 40) {
+      throw new BadRequestException('Le nombre de champs personnalisés est trop élevé.');
+    }
+    const existing = (await this.dataSource.query(
+      'SELECT id FROM leads WHERE phone = ? AND id != ?',
+      [phone, leadId],
+    )) as Array<{ id: string }>;
+    if (existing.length) throw new ConflictException('Ce numéro est déjà associé à un autre lead.');
+
+    let currentData: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(lead.data_json || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        currentData = parsed as Record<string, unknown>;
+      }
+    } catch {
+      currentData = {};
+    }
+    const data = { ...currentData, ...extraData };
+    const now = Date.now();
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        'UPDATE leads SET name = ?, phone = ?, email = ?, data_json = ?, updated_at = ? WHERE id = ?',
+        [name, phone, email, JSON.stringify(data), now, leadId],
+      );
+      await this.audit(manager, user.id, 'lead.update', 'lead', leadId, {
+        changed: Object.keys(body),
+      });
+    });
+    return { ok: true };
+  }
+
   private async serializeLeads(rows: LeadRow[]) {
     if (!rows.length) return [];
     const placeholders = rows.map(() => '?').join(', ');
@@ -441,6 +837,8 @@ export class LeadsService {
     const calls = (await this.dataSource.query(
       `SELECT c.id, c.lead_id, c.actor_id, u.name AS actor_name,
         c.started_at, c.finished_at, c.status_code, c.substatus, c.comment, c.cancelled,
+        c.telephony_provider, c.telephony_call_id, c.telephony_result,
+        c.ringing_at, c.answered_at, c.ended_at, c.duration_seconds,
         s.label AS status_label, s.color AS status_color, s.connected AS status_connected
        FROM calls c JOIN users u ON u.id = c.actor_id
        LEFT JOIN statuses s ON s.code = c.status_code
@@ -506,6 +904,13 @@ export class LeadsService {
           substatus: call.substatus,
           comment: call.comment,
           actorName: call.actor_name,
+          provider: call.telephony_provider,
+          providerCallId: call.telephony_call_id ?? '',
+          technicalResult: call.telephony_result ?? '',
+          ringingAt: call.ringing_at ?? 0,
+          answeredAt: call.answered_at ?? 0,
+          endedAt: call.ended_at ?? 0,
+          durationSeconds: call.duration_seconds,
         })),
         notes: (notesByLead.get(row.id) ?? []).map((note) => ({
           id: note.id,
@@ -517,10 +922,67 @@ export class LeadsService {
     });
   }
 
+  private async persistTelephonyEvent(event: TelephonyCallEvent): Promise<void> {
+    const callRecordId = event.meta.callRecordId;
+    if (!callRecordId) return;
+    const parsedTimestamp = Date.parse(event.timestamp);
+    const timestamp = Number.isFinite(parsedTimestamp) ? parsedTimestamp : Date.now();
+
+    switch (event.type) {
+      case 'ringing':
+        await this.dataSource.query(
+          `UPDATE calls SET telephony_result = 'ringing', ringing_at = ?
+           WHERE id = ? AND telephony_call_id = ?`,
+          [timestamp, callRecordId, event.callId],
+        );
+        break;
+      case 'answered':
+        await this.dataSource.query(
+          `UPDATE calls SET telephony_result = 'answered', answered_at = ?
+           WHERE id = ? AND telephony_call_id = ?`,
+          [timestamp, callRecordId, event.callId],
+        );
+        break;
+      case 'ended':
+        await this.dataSource.query(
+          `UPDATE calls SET telephony_result = ?, ended_at = ?, duration_seconds = ?
+           WHERE id = ? AND telephony_call_id = ?`,
+          [
+            event.cause ?? 'ended',
+            timestamp,
+            event.durationSeconds ?? 0,
+            callRecordId,
+            event.callId,
+          ],
+        );
+        break;
+      case 'failed':
+        await this.dataSource.query(
+          `UPDATE calls SET telephony_result = ?, ended_at = ?
+           WHERE id = ? AND telephony_call_id = ?`,
+          [`failed:${event.cause ?? 'unknown'}`, timestamp, callRecordId, event.callId],
+        );
+        break;
+    }
+  }
+
+  private logTelephonyPersistenceError(error: unknown): void {
+    this.logger.error(
+      'Unable to persist a telephony event.',
+      error instanceof Error ? error.stack : undefined,
+    );
+  }
+
   private async getLeadForUser(id: string, user: SafeUser): Promise<LeadRow> {
     const lead = await this.getLead(id);
     if (user.role === 'agent' && lead.assigned_to !== user.id) {
-      throw new NotFoundException('Lead introuvable.');
+      const callbacks = (await this.dataSource.query(
+        `SELECT id FROM callbacks
+         WHERE lead_id = ? AND completed_at IS NULL
+           AND (scope = 'global' OR agent_id = ?) LIMIT 1`,
+        [id, user.id],
+      )) as Array<{ id: string }>;
+      if (!callbacks.length) throw new NotFoundException('Lead introuvable.');
     }
     return lead;
   }

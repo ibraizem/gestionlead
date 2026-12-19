@@ -2,7 +2,27 @@ import { DataSource } from 'typeorm';
 import type { Request } from 'express';
 import { AuthService } from '../auth/auth.service.js';
 import { InitialSchema1766150000000 } from '../database/initial-schema.migration.js';
+import { AgentPreview1766250000000 } from '../database/agent-preview.migration.js';
+import { AgentState1766350000000 } from '../database/agent-state.migration.js';
+import { AgentRealtimeService } from '../agents/agent-realtime.service.js';
+import { AgentStateService } from '../agents/agent-state.service.js';
 import { LeadsService } from './leads.service.js';
+import { TelephonyProvider } from '../telephony/telephony.provider.js';
+import type { CallMeta, DialResult } from '../telephony/telephony.provider.js';
+
+class TestTelephonyProvider extends TelephonyProvider {
+  readonly name = 'test';
+
+  async dial(_agentExtension: string, _number: string, _meta: CallMeta): Promise<DialResult> {
+    return {
+      callId: 'test-provider-call',
+      provider: this.name,
+      manualConfirmationRequired: false,
+    };
+  }
+
+  async hangup(): Promise<void> {}
+}
 
 const origin = 'http://localhost:5173';
 
@@ -24,20 +44,28 @@ describe('LeadsService', () => {
   let dataSource: DataSource;
   let authService: AuthService;
   let leadsService: LeadsService;
+  let agentStateService: AgentStateService;
 
   beforeEach(async () => {
     dataSource = new DataSource({
       type: 'better-sqlite3',
       database: ':memory:',
-      migrations: [InitialSchema1766150000000],
+      migrations: [
+        InitialSchema1766150000000,
+        AgentPreview1766250000000,
+        AgentState1766350000000,
+      ],
       migrationsRun: true,
     });
     await dataSource.initialize();
     authService = new AuthService(dataSource);
-    leadsService = new LeadsService(dataSource, authService);
+    const realtime = new AgentRealtimeService();
+    agentStateService = new AgentStateService(dataSource, authService, realtime);
+    leadsService = new LeadsService(dataSource, authService, undefined, realtime, agentStateService);
   });
 
   afterEach(async () => {
+    agentStateService.onModuleDestroy();
     await dataSource.destroy();
   });
 
@@ -132,6 +160,39 @@ describe('LeadsService', () => {
       ],
       notes: [{ body: 'Préférence : matin', actorName: 'Agent' }],
     });
+    const callback = await leadsService.scheduleCallback(agent, assigned.id, {
+      scope: 'personal',
+      scheduledAt: Date.now() + 120_000,
+    });
+    await expect(leadsService.listCallbacksToday(agent)).resolves.toContainEqual(
+      expect.objectContaining({ id: callback.id, scope: 'personal', leadId: assigned.id }),
+    );
+    await agentStateService.setMyState(agent, { state: 'AVAILABLE' });
+    const telephonyLeadsService = new LeadsService(
+      dataSource,
+      authService,
+      new TestTelephonyProvider(),
+      undefined,
+      agentStateService,
+    );
+    const telephonyCall = await telephonyLeadsService.startCall(agent, assigned.id);
+    expect(telephonyCall.telephony).toMatchObject({
+      callId: 'test-provider-call',
+      provider: 'test',
+    });
+    await expect(
+      dataSource.query('SELECT telephony_provider, telephony_call_id FROM calls WHERE id = ?', [
+        telephonyCall.id,
+      ]),
+    ).resolves.toEqual([{ telephony_provider: 'test', telephony_call_id: 'test-provider-call' }]);
+    await telephonyLeadsService.hangupCall(agent, assigned.id, telephonyCall.id);
+    await telephonyLeadsService.finishCall(agent, assigned.id, telephonyCall.id, {
+      statusCode: 'callback',
+      callbackAt: Date.now() + 180_000,
+    });
+    await expect(agentStateService.getMyState(agent)).resolves.toMatchObject({
+      state: 'WRAP_UP',
+    });
 
     const finalCall = await leadsService.startCall(agent, assigned.id);
     await leadsService.finishCall(agent, assigned.id, finalCall.id, {
@@ -143,7 +204,7 @@ describe('LeadsService', () => {
     await expect(leadsService.getOverview(manager)).resolves.toMatchObject({
       total: 2,
       unassigned: 0,
-      calls: 2,
+      calls: 3,
     });
   });
 });
