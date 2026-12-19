@@ -1,30 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { io } from 'socket.io-client'
 import {
   CalendarClock,
   Check,
   Clock3,
-  Copy,
   History,
-  LogOut,
-  Mail,
-  MessageSquare,
   Mic,
-  Moon,
-  Pause,
   Pencil,
   Phone,
   PhoneOff,
   Play,
-  Search,
   Send,
   ShieldAlert,
   SkipForward,
-  Sun,
   Timer,
-  UserRound,
   X,
 } from 'lucide-react'
 import { Badge } from '../components/ui/badge'
@@ -130,8 +122,6 @@ type AgentStatePayload = {
 type Props = {
   user: AgentUser
   csrf: string
-  onLogout: () => void
-  logoutPending: boolean
 }
 
 const horsCibleMotifs = [
@@ -150,30 +140,6 @@ const horsCibleMotifs = [
 const EMPTY_LEADS: Lead[] = []
 const EMPTY_STATUSES: LeadStatus[] = []
 const EMPTY_CALLBACKS: CallbackReminder[] = []
-
-const fieldLabels: Record<string, string> = {
-  postalcode: 'Code postal',
-  zip: 'Code postal',
-  currentprovider: 'Fournisseur actuel',
-  fournisseuractuel: 'Fournisseur actuel',
-  housing: 'Habitation',
-  habitation: 'Habitation',
-  fiberinterest: 'Intérêt fibre',
-  interetfibre: 'Intérêt fibre',
-  fibereligibility: 'Éligibilité fibre',
-  eligibilitefibre: 'Éligibilité fibre',
-  age: 'Âge',
-  address: 'Adresse',
-  adresse: 'Adresse',
-  receiveddate: 'Réception du lead',
-  date: 'Réception du lead',
-  assignedagent: 'Agent assigné',
-  commentaire: 'Commentaire',
-}
-
-function normalizedKey(value: string): string {
-  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[\s_-]+/g, '')
-}
 
 function displayValue(value: unknown): string {
   if (typeof value === 'string') return value
@@ -226,52 +192,22 @@ function dueFirst(left: Lead, right: Lead, now: number): number {
   return right.receivedAt - left.receivedAt
 }
 
-function LeadFields({ lead }: { lead: Lead }) {
-  const values = new Map<string, { label: string; value: string }>()
-  const data = lead.data ?? {}
-  for (const [key, raw] of Object.entries(data)) {
-    const value = displayValue(raw)
-    if (!value) continue
-    const normalized = normalizedKey(key)
-    const label = fieldLabels[normalized] ?? key
-    values.set(label, { label, value })
-  }
-  if (lead.email) values.set('E-mail', { label: 'E-mail', value: lead.email })
-  if (lead.agentName) values.set('Agent assigné', { label: 'Agent assigné', value: lead.agentName })
-
-  if (!values.size) {
-    return <p className="text-sm text-slate-500 dark:text-slate-400">Aucune donnée complémentaire.</p>
-  }
-
-  return (
-    <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-      {[...values.values()].map(({ label, value }) => (
-        <div key={label} className="min-w-0">
-          <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</dt>
-          <dd className="mt-1 truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
-export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: Props) {
+export default function AgentWorkspace({ user, csrf }: Props) {
   const queryClient = useQueryClient()
   const selectedLeadId = useAgentWorkspaceStore((state) => state.selectedLeadId)
   const selectLead = useAgentWorkspaceStore((state) => state.selectLead)
   const localAgentState = useAgentWorkspaceStore((state) => state.state)
   const localPauseReason = useAgentWorkspaceStore((state) => state.pauseReason)
   const setAgentState = useAgentWorkspaceStore((state) => state.setState)
-  const theme = useAgentWorkspaceStore((state) => state.theme)
-  const toggleTheme = useAgentWorkspaceStore((state) => state.toggleTheme)
-  const [search, setSearch] = useState('')
   const [statusCode, setStatusCode] = useState('')
   const [message, setMessage] = useState('')
   const [toast, setToast] = useState('')
   const [callbackOpen, setCallbackOpen] = useState(false)
+  const [remindersOpen, setRemindersOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [localStateSince, setLocalStateSince] = useState(0)
+  const [stateTimerStart] = useState(() => Date.now())
   const [wrapUpUntil, setWrapUpUntil] = useState(0)
   const [noteText, setNoteText] = useState('')
   const [saleProduct, setSaleProduct] = useState('')
@@ -302,7 +238,12 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
   const pauseReason = remoteAgentState?.state === 'PAUSE'
     ? remoteAgentState.reason
     : localPauseReason
-  const stateSince = Math.max(remoteAgentState?.changedAt ?? 0, localStateSince) || now
+  const remoteChangedAt = remoteAgentState?.changedAt ?? 0
+  const stateSince = remoteChangedAt > 0
+    ? remoteChangedAt
+    : localStateSince > 0
+      ? localStateSince
+      : stateTimerStart
 
   const leads = leadsQuery.data ?? EMPTY_LEADS
   const statuses = statusesQuery.data ?? EMPTY_STATUSES
@@ -314,13 +255,6 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
     () => [...openLeads].sort((left, right) => dueFirst(left, right, now)),
     [now, openLeads],
   )
-  const filteredQueue = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase('fr-BE')
-    if (!query) return orderedQueue
-    return orderedQueue.filter((lead) =>
-      `${lead.name} ${lead.phone} ${lead.email}`.toLocaleLowerCase('fr-BE').includes(query),
-    )
-  }, [orderedQueue, search])
   const selectedLead = leads.find((lead) => lead.id === selectedLeadId) ?? null
   const activeCall = selectedLead?.calls.find(
     (call) => !call.finishedAt && !call.cancelled && call.actorId === user.id,
@@ -474,6 +408,32 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
     onError: (error: Error) => setMessage(error.message),
   })
 
+  const cancelCallMutation = useMutation({
+    mutationFn: (input: { lead: Lead; call: Call }) =>
+      requestJson(`/api/leads/${input.lead.id}/calls/${input.call.id}/cancel`, {
+        method: 'POST',
+        headers: csrfHeaders,
+      }),
+    onSuccess: async () => {
+      setToast('Appel annulé.')
+      await refreshAgentData()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
+
+  const cancelCallbackMutation = useMutation({
+    mutationFn: (callbackId: string) =>
+      requestJson(`/api/callbacks/${callbackId}/cancel`, {
+        method: 'POST',
+        headers: csrfHeaders,
+      }),
+    onSuccess: async () => {
+      setToast('Rappel annulé.')
+      await refreshAgentData()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
+
   const hangupMutation = useMutation({
     mutationFn: (input: { lead: Lead; call: Call }) =>
       requestJson(`/api/leads/${input.lead.id}/calls/${input.call.id}/hangup`, {
@@ -496,6 +456,20 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
       }),
     onSuccess: async () => {
       setNoteText('')
+      await refreshAgentData()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
+
+  const leadStatusMutation = useMutation({
+    mutationFn: (input: { lead: Lead; statusCode: string; callbackAt?: number }) =>
+      requestJson(`/api/leads/${input.lead.id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...csrfHeaders },
+        body: JSON.stringify({ statusCode: input.statusCode, callbackAt: input.callbackAt }),
+      }),
+    onSuccess: async () => {
+      setToast('Statut du lead enregistré.')
       await refreshAgentData()
     },
     onError: (error: Error) => setMessage(error.message),
@@ -637,6 +611,16 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
       setMessage('Choisissez une date de rappel située dans le futur.')
       return
     }
+    const retryStatus = statuses.find((status) => status.code === statusCode && status.kind === 'retry')
+    if (retryStatus) {
+      leadStatusMutation.mutate({
+        lead: selectedLead,
+        statusCode: retryStatus.code,
+        callbackAt: scheduledAt,
+      })
+      setCallbackOpen(false)
+      return
+    }
     callbackMutation.mutate({
       leadId: selectedLead.id,
       scheduledAt,
@@ -667,80 +651,73 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
     })
   }
 
-  async function copyPhone() {
-    if (!selectedLead) return
-    try {
-      await navigator.clipboard.writeText(selectedLead.phone)
-      setToast('Numéro copié.')
-    } catch {
-      setMessage('Impossible de copier le numéro depuis ce navigateur.')
-    }
-  }
-
   function getCurrentValue(key: string): string {
     if (!selectedLead) return ''
     return displayValue(selectedLead.data?.[key])
   }
 
   const refreshError = leadsQuery.error ?? statusesQuery.error ?? callbacksQuery.error ?? agentStateQuery.error
-
-  return (
-    <div className={cn(theme === 'dark' && 'dark')}>
-      <section className="agent-workspace min-h-[calc(100vh-125px)] rounded-2xl bg-slate-50 p-3 text-slate-900 dark:bg-slate-950 dark:text-slate-100 sm:p-5">
-        <div className="sticky top-2 z-20 mb-4 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className={cn(
-                'size-2.5 rounded-full',
-                activeCall ? 'animate-pulse bg-emerald-500' : agentState === 'PAUSE' ? 'bg-amber-500' : agentState === 'OFFLINE' ? 'bg-slate-400' : 'bg-blue-500',
-              )} />
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <strong className="text-sm">{stateLabel}</strong>
-                  {agentState === 'PAUSE' && pauseReason && (
-                    <Badge className="bg-amber-100 text-amber-800">{pauseReason}</Badge>
-                  )}
-                  {remainingWrap > 0 && (
-                    <Badge className="bg-violet-100 text-violet-800">Reprise dans {formatClock(remainingWrap)}</Badge>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  État depuis {formatClock(activeCall ? Math.floor((now - activeCall.startedAt) / 1_000) : stateElapsed)}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="hidden items-center gap-4 pr-2 text-xs sm:flex">
-                <span><b className="text-slate-900 dark:text-white">{callsToday.length}</b> appels</span>
-                <span><b className="text-slate-900 dark:text-white">{connectedToday}</b> décrochés</span>
-                <span><b className="text-emerald-700 dark:text-emerald-400">{salesToday}</b> ventes</span>
-              </div>
-              {agentState === 'OFFLINE' ? (
-                <Button
-                  size="sm"
-                  disabled={agentStateMutation.isPending || agentStateQuery.isLoading}
-                  onClick={() => agentStateMutation.mutate({ state: 'AVAILABLE' })}
-                >
-                  <Play className="size-4" /> Prendre poste
-                </Button>
-              ) : agentState === 'PAUSE' ? (
-                <Button variant="outline" size="sm" onClick={() => {
-                  agentStateMutation.mutate({ state: 'AVAILABLE' })
-                }} disabled={agentStateMutation.isPending}>
-                  <Play className="size-4" /> Reprendre
-                </Button>
-              ) : (
-                <>
-                <label className="flex items-center gap-1">
+  const agentHeaderMount = typeof document === 'undefined'
+    ? null
+    : document.getElementById('agent-topbar-content')
+  const agentHeader = agentHeaderMount
+    ? createPortal(
+        <div className="agent-topbar-status">
+          <div className="agent-topbar-state">
+            <span className={cn(
+              'agent-topbar-dot',
+              activeCall ? 'is-active' : agentState === 'PAUSE' ? 'is-pause' : agentState === 'OFFLINE' ? 'is-offline' : 'is-available',
+            )} />
+            <span>
+              <strong>{stateLabel}</strong>
+              <small>État depuis {formatClock(activeCall ? Math.floor((now - activeCall.startedAt) / 1_000) : stateElapsed)}</small>
+            </span>
+          </div>
+          <div className="agent-campaign-summary">
+            <span><strong>File de campagne</strong></span>
+            <span>{openLeads.length} à traiter · {dueLeadCount} rappels dus</span>
+          </div>
+          <button
+            type="button"
+            className="agent-reminders-button"
+            onClick={() => setRemindersOpen(true)}
+          >
+            <CalendarClock className="size-4" />
+            <span>Rappels</span>
+            <b>{dueCallbacks.length}</b>
+          </button>
+          <div className="agent-topbar-stats" aria-label="Statistiques du jour">
+            <span><b>{callsToday.length}</b> appels</span>
+            <span><b>{connectedToday}</b> décrochés</span>
+            <span><b>{salesToday}</b> ventes</span>
+          </div>
+          <div className="agent-topbar-actions">
+            {agentState === 'OFFLINE' ? (
+              <Button
+                size="sm"
+                disabled={agentStateMutation.isPending || agentStateQuery.isLoading}
+                onClick={() => agentStateMutation.mutate({ state: 'AVAILABLE' })}
+              >
+                <Play className="size-4" /> Prendre poste
+              </Button>
+            ) : agentState === 'PAUSE' ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => agentStateMutation.mutate({ state: 'AVAILABLE' })}
+                disabled={agentStateMutation.isPending}
+              >
+                <Play className="size-4" /> Reprendre
+              </Button>
+            ) : (
+              <>
+                <label className="agent-pause-control">
                   <span className="sr-only">Motif de pause</span>
                   <select
-                    className="h-8 max-w-28 rounded-md border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                     aria-label="Motif de pause"
                     value={pauseReason}
                     onChange={(event) => {
-                      if (event.target.value) {
-                        agentStateMutation.mutate({ state: 'PAUSE', reason: event.target.value })
-                      }
+                      if (event.target.value) agentStateMutation.mutate({ state: 'PAUSE', reason: event.target.value })
                     }}
                   >
                     <option value="">Pause…</option>
@@ -749,27 +726,80 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
                     <option value="Formation">Formation</option>
                     <option value="Technique">Problème technique</option>
                   </select>
-                  <Pause className="hidden size-4 text-slate-500 sm:block" />
                 </label>
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   disabled={agentStateMutation.isPending || !!activeCall}
                   onClick={() => agentStateMutation.mutate({ state: 'OFFLINE' })}
                 >
                   Hors ligne
                 </Button>
-                </>
-              )}
-              <Button variant="ghost" size="icon" aria-label={theme === 'light' ? 'Activer le thème sombre' : 'Activer le thème clair'} onClick={toggleTheme}>
-                {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={onLogout} disabled={logoutPending}>
-                <LogOut className="size-4" /> <span className="hidden sm:inline">Quitter</span>
-              </Button>
+              </>
+            )}
+            {remainingWrap > 0 && <span className="agent-wrap-count">Reprise dans {formatClock(remainingWrap)}</span>}
+          </div>
+        </div>,
+        agentHeaderMount,
+      )
+    : null
+
+  const agentClientHeader = (
+        <div className="agent-client-header">
+          <div className="agent-client-header-info">
+            <div>
+              <h2>{selectedLead?.name || 'Aucun prospect actif'}</h2>
+              <p>{selectedLead?.phone || '—'}{selectedLead?.email ? ` · ${selectedLead.email}` : ''}</p>
             </div>
+            {selectedLead?.statusLabel && (
+              <Badge style={{ backgroundColor: selectedLead.statusColor, color: '#fff' }}>
+                {selectedLead.statusLabel}
+              </Badge>
+            )}
+          </div>
+          <div className="agent-client-header-actions">
+            <Button size="sm" onClick={() => selectedLead && startCallMutation.mutate(selectedLead)} disabled={!selectedLead || !!activeCall || startCallMutation.isPending || agentState !== 'AVAILABLE' || selectedLead.statusKind === 'final'}>
+              <Phone className="size-4" /> Appeler
+            </Button>
+            <label className="agent-lead-status-control">
+              <span className="sr-only">Statut du lead</span>
+              <select
+                aria-label="Statut du lead"
+                value={selectedLead?.statusCode || ''}
+                disabled={!selectedLead}
+                onChange={(event) => {
+                  const status = statuses.find((item) => item.code === event.target.value)
+                  if (!selectedLead || !status) return
+                  if (status.kind === 'retry') {
+                    setStatusCode(status.code)
+                    setCallbackOpen(true)
+                    return
+                  }
+                  leadStatusMutation.mutate({ lead: selectedLead, statusCode: status.code })
+                }}
+              >
+                <option value="">Statut lead…</option>
+                {statuses.map((status) => (
+                  <option key={status.code} value={status.code}>{status.label}</option>
+                ))}
+              </select>
+            </label>
+            <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)} disabled={!selectedLead}>
+              <Pencil className="size-4" /> Modifier
+            </Button>
+            <Button size="sm" variant="secondary" onClick={chooseNextLead} disabled={!selectedLead || orderedQueue.length < 2}>
+              <SkipForward className="size-4" /> Passer
+            </Button>
           </div>
         </div>
+  )
+
+  return (
+    <>
+      {agentHeader}
+      <section className="agent-workspace min-h-[calc(100vh-125px)] rounded-2xl bg-slate-50 p-3 text-slate-900 dark:bg-slate-950 dark:text-slate-100 sm:p-5">
+
+        {agentClientHeader}
 
         {message && (
           <div className="mb-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">
@@ -786,178 +816,11 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
         )}
         {toast && <div className="mb-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800" role="status">{toast}</div>}
 
-        <div className="grid items-start gap-4 xl:grid-cols-[260px_minmax(360px,1fr)_340px]">
-          <Card className="overflow-hidden dark:border-slate-800 dark:bg-slate-900">
-            <CardHeader className="border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle>File de campagne</CardTitle>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{openLeads.length} à traiter</p>
-                </div>
-                <Badge className="bg-blue-50 text-blue-700">{dueLeadCount} rappels dus</Badge>
-              </div>
-              <div className="relative mt-3">
-                <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" />
-                <Input
-                  className="pl-9"
-                  aria-label="Rechercher dans ma file"
-                  placeholder="Nom, téléphone…"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </div>
-            </CardHeader>
-            <div className="max-h-[70vh] overflow-y-auto p-2" aria-label="Leads à traiter">
-              {leadsQuery.isLoading && <p className="p-3 text-sm text-slate-500">Chargement…</p>}
-              {!leadsQuery.isLoading && filteredQueue.map((lead) => (
-                <button
-                  type="button"
-                  key={lead.id}
-                  onClick={() => {
-                    selectLead(lead.id)
-                    setStatusCode('')
-                    setMessage('')
-                  }}
-                  className={cn(
-                    'mb-1 w-full rounded-lg border p-3 text-left transition-colors',
-                    selectedLeadId === lead.id
-                      ? 'border-blue-300 bg-blue-50 dark:border-blue-700 dark:bg-blue-950/60'
-                      : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-800',
-                  )}
-                  aria-current={selectedLeadId === lead.id ? 'true' : undefined}
-                >
-                  <span className="flex items-start justify-between gap-2">
-                    <span className="truncate text-sm font-semibold">{lead.name || 'Sans nom'}</span>
-                    {lead.callbackAt > 0 && lead.callbackAt <= now && (
-                      <CalendarClock className="size-4 shrink-0 text-amber-600" aria-label="Rappel dû" />
-                    )}
-                  </span>
-                  <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{lead.phone}</span>
-                  <span className="mt-2 flex items-center justify-between gap-2">
-                    <span className="truncate text-[11px] text-slate-500">
-                      {lead.callbackAt > 0 ? `Rappel · ${formatDate(lead.callbackAt)}` : `Reçu · ${formatDate(lead.receivedAt)}`}
-                    </span>
-                    <Badge className="shrink-0 bg-slate-100 text-slate-600">{lead.calls.length} essai{lead.calls.length === 1 ? '' : 's'}</Badge>
-                  </span>
-                </button>
-              ))}
-              {!leadsQuery.isLoading && filteredQueue.length === 0 && (
-                <p className="p-4 text-sm text-slate-500">
-                  {openLeads.length ? 'Aucun résultat pour cette recherche.' : 'Votre file est vide pour le moment.'}
-                </p>
-              )}
-            </div>
-            <CardContent className="border-t border-slate-100 dark:border-slate-800">
-              <div className="flex items-center justify-between">
-                <CardTitle>Mes rappels du jour</CardTitle>
-                <span className="text-xs text-slate-500">{dueCallbacks.length}</span>
-              </div>
-              <div className="mt-2 space-y-2">
-                {dueCallbacks.slice(0, 4).map((callback) => (
-                  <button
-                    type="button"
-                    key={callback.id}
-                    className="flex w-full items-center gap-2 rounded-md p-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
-                    onClick={() => {
-                      selectLead(callback.leadId)
-                      setMessage('')
-                    }}
-                  >
-                    <Clock3 className="size-4 shrink-0 text-amber-600" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold">{callback.name}</span>
-                      <span className="block text-[11px] text-slate-500">{formatDate(callback.scheduledAt)}</span>
-                    </span>
-                    {callback.scope === 'global' && <Badge className="bg-violet-50 text-violet-700">Équipe</Badge>}
-                  </button>
-                ))}
-                {!dueCallbacks.length && <p className="text-xs text-slate-500">Aucun rappel programmé aujourd’hui.</p>}
-              </div>
-            </CardContent>
-          </Card>
-
+        <div className="grid items-start gap-4">
           <div className="min-w-0 space-y-4">
-            {!selectedLead && (
-              <Card className="p-8 text-center dark:border-slate-800 dark:bg-slate-900">
-                <UserRound className="mx-auto size-8 text-slate-400" />
-                <h2 className="mt-3 font-semibold">Sélectionnez un lead dans la file</h2>
-                <p className="mt-1 text-sm text-slate-500">Les rappels dus apparaissent en tête.</p>
-              </Card>
-            )}
+            {!selectedLead && null}
             {selectedLead && (
               <>
-                <Card className="dark:border-slate-800 dark:bg-slate-900">
-                  <CardHeader>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="truncate text-xl font-bold tracking-tight">{selectedLead.name || 'Sans nom'}</h2>
-                          {selectedLead.statusLabel && (
-                            <Badge style={{ backgroundColor: selectedLead.statusColor, color: '#fff' }}>
-                              {selectedLead.statusLabel}
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="mt-1 text-xs text-slate-500">Lead reçu le {formatDate(selectedLead.receivedAt)}</p>
-                      </div>
-                      <div className="flex gap-2">
-                        <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
-                          <Pencil className="size-4" /> Modifier
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={chooseNextLead} disabled={orderedQueue.length < 2}>
-                          <SkipForward className="size-4" /> Passer
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <span className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm font-bold text-slate-900 dark:bg-slate-800 dark:text-white">
-                        <Phone className="size-4 text-emerald-600" /> {selectedLead.phone}
-                      </span>
-                      <Button variant="ghost" size="sm" aria-label="Copier le numéro" onClick={() => void copyPhone()}>
-                        <Copy className="size-4" /> Copier
-                      </Button>
-                      <Badge className="bg-slate-100 text-slate-700">{selectedLead.calls.length} tentative{selectedLead.calls.length === 1 ? '' : 's'}</Badge>
-                      {selectedLead.callbackAt > 0 && <Badge className="bg-amber-50 text-amber-800"><CalendarClock className="mr-1 size-3" />{formatDate(selectedLead.callbackAt)}</Badge>}
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button
-                        onClick={() => startCallMutation.mutate(selectedLead)}
-                        disabled={!!activeCall || startCallMutation.isPending || agentState !== 'AVAILABLE' || selectedLead.statusKind === 'final'}
-                      >
-                        <Phone className="size-4" />
-                        {startCallMutation.isPending ? 'Connexion…' : 'Appeler avec microSIP'}
-                      </Button>
-                      <Button variant="outline" onClick={() => setCallbackOpen(true)}>
-                        <CalendarClock className="size-4" /> Rappeler plus tard
-                      </Button>
-                      <a
-                        className={cn(
-                          'inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200',
-                          !selectedLead.phone && 'pointer-events-none opacity-50',
-                        )}
-                        href={`sms:${selectedLead.phone}?body=${encodeURIComponent(`Bonjour ${selectedLead.name}, je vous contacte au sujet de votre demande.`)}`}
-                      >
-                        <MessageSquare className="size-4" /> SMS
-                      </a>
-                      {selectedLead.email && (
-                        <a
-                          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                          href={`mailto:${selectedLead.email}?subject=${encodeURIComponent('Votre demande fibre')}&body=${encodeURIComponent(`Bonjour ${selectedLead.name},\n\nJe reviens vers vous au sujet de votre demande.`)}`}
-                        >
-                          <Mail className="size-4" /> E-mail
-                        </a>
-                      )}
-                    </div>
-                  </CardHeader>
-                  <CardContent className="border-t border-slate-100 dark:border-slate-800">
-                    <LeadFields lead={selectedLead} />
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      {displayValue(selectedLead.data.fiberInterest) && <Badge className="bg-cyan-50 text-cyan-800">Intérêt fibre · {displayValue(selectedLead.data.fiberInterest)}</Badge>}
-                      {displayValue(selectedLead.data.fiberEligibility) && <Badge className="bg-emerald-50 text-emerald-800">Éligibilité · {displayValue(selectedLead.data.fiberEligibility)}</Badge>}
-                    </div>
-                  </CardContent>
-                </Card>
-
                 {activeCall && (
                   <Card className="border-emerald-200 dark:border-emerald-900 dark:bg-slate-900">
                     <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -977,6 +840,14 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
                         </span>
                         <Button variant="outline" size="sm" disabled title="Le microphone se contrôle dans microSIP avec le provider actuel.">
                           <Mic className="size-4" /> Muet
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={cancelCallMutation.isPending}
+                          onClick={() => cancelCallMutation.mutate({ lead: selectedLead, call: activeCall })}
+                        >
+                          <X className="size-4" /> Annuler
                         </Button>
                         {activeCall.provider === 'uri' ? (
                           <>
@@ -1089,7 +960,15 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
                         <textarea name="comment" rows={3} maxLength={2000} placeholder="Résumé de l’échange, besoin ou objection…" className="mt-1 w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white" />
                       </label>
                       <div className="flex justify-end">
-                        <Button type="submit" disabled={!activeCall || !statusCode || finishCallMutation.isPending}>
+                        <Button
+                          type="submit"
+                          disabled={
+                            !activeCall ||
+                            !statusCode ||
+                            finishCallMutation.isPending ||
+                            (activeCall.provider === 'uri' && activeCall.technicalResult !== 'answered')
+                          }
+                        >
                           <Check className="size-4" /> {finishCallMutation.isPending ? 'Enregistrement…' : 'Valider et suivant'}
                         </Button>
                       </div>
@@ -1196,6 +1075,64 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
           </aside>
         </div>
 
+        {remindersOpen && (
+          <div
+            className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setRemindersOpen(false)
+            }}
+          >
+            <Card className="w-full max-w-md dark:border-slate-700 dark:bg-slate-900" role="dialog" aria-modal="true" aria-labelledby="reminders-title">
+              <CardHeader className="flex-row items-center justify-between">
+                <div>
+                  <CardTitle id="reminders-title">Mes rappels du jour</CardTitle>
+                  <p className="text-xs text-slate-500">{dueCallbacks.length} rappel{dueCallbacks.length === 1 ? '' : 's'}</p>
+                </div>
+                <Button variant="ghost" size="icon" aria-label="Fermer" onClick={() => setRemindersOpen(false)}>
+                  <X className="size-4" />
+                </Button>
+              </CardHeader>
+              <CardContent>
+                <div className="max-h-80 space-y-2 overflow-y-auto">
+                  {dueCallbacks.map((callback) => (
+                    <div key={callback.id} className="flex items-center gap-1 rounded-lg border border-slate-200 p-1 dark:border-slate-700">
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 items-center gap-2 p-2 text-left"
+                        onClick={() => {
+                          selectLead(callback.leadId)
+                          setRemindersOpen(false)
+                          setMessage('')
+                        }}
+                      >
+                        <Clock3 className="size-4 shrink-0 text-amber-600" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-semibold">{callback.name}</span>
+                          <span className="block text-[11px] text-slate-500">{formatDate(callback.scheduledAt)}</span>
+                        </span>
+                        {callback.scope === 'global' && <Badge className="bg-violet-50 text-violet-700">Équipe</Badge>}
+                      </button>
+                      {callback.scope === 'personal' && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Annuler le rappel pour ${callback.name}`}
+                          disabled={cancelCallbackMutation.isPending}
+                          onClick={() => cancelCallbackMutation.mutate(callback.id)}
+                        >
+                          <X className="size-4" />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                  {!dueCallbacks.length && <p className="text-sm text-slate-500">Aucun rappel programmé aujourd’hui.</p>}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
         {callbackOpen && selectedLead && (
           <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4" role="presentation" onMouseDown={(event) => {
             if (event.target === event.currentTarget) setCallbackOpen(false)
@@ -1264,6 +1201,6 @@ export default function AgentWorkspace({ user, csrf, onLogout, logoutPending }: 
           </div>
         )}
       </section>
-    </div>
+    </>
   )
 }

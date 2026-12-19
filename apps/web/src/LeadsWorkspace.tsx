@@ -26,7 +26,13 @@ type Call = {
   statusCode: string
   statusLabel: string
   comment: string
+  substatus: string
   actorName: string
+  provider: string
+  technicalResult: string
+  answeredAt: number
+  endedAt: number
+  durationSeconds: number
 }
 
 type Note = {
@@ -59,6 +65,10 @@ type Overview = {
   unassigned: number
   callbacksDue: number
   calls: number
+  callDurationSeconds: number
+  connectedCalls: number
+  byStatus: Array<{ label: string; total: number }>
+  agents: Array<{ id: string; name: string; assigned: number; open: number; calls: number; connected: number; sales: number; durationSeconds: number }>
 }
 
 type ImportLead = {
@@ -170,6 +180,13 @@ function parseLeadFile(text: string): ImportLead[] {
       ...(dateColumn >= 0 ? { receivedAt: value(dateColumn) } : {}),
     }
   })
+}
+
+function formatDuration(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds || 0))
+  const minutes = Math.floor(safe / 60)
+  const remainder = safe % 60
+  return `${minutes}:${remainder.toString().padStart(2, '0')}`
 }
 
 function formatDate(timestamp: number): string {
@@ -396,7 +413,48 @@ export default function LeadsWorkspace({ user, csrf }: Props) {
           <article className="overview-card card"><span>À attribuer</span><strong>{overview.unassigned}</strong></article>
           <article className="overview-card card"><span>Relances dues</span><strong>{overview.callbacksDue}</strong></article>
           <article className="overview-card card"><span>Appels consignés</span><strong>{overview.calls}</strong></article>
+          <article className="overview-card card"><span>Appels décroches</span><strong>{overview.connectedCalls}</strong></article>
+          <article className="overview-card card"><span>Durée totale</span><strong>{formatDuration(overview.callDurationSeconds)}</strong></article>
         </div>
+      )}
+
+      {isManager && overview && (
+        <section className="exploitation-panel card">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">Exploitation</p>
+              <h2>Performance des agents</h2>
+            </div>
+          </div>
+          <div className="exploitation-table-wrap">
+            <table className="exploitation-table">
+              <thead>
+                <tr>
+                  <th>Agent</th>
+                  <th>Assignés</th>
+                  <th>En cours</th>
+                  <th>Appels</th>
+                  <th>Décrochés</th>
+                  <th>Durée</th>
+                  <th>Ventes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {overview.agents.map((agent) => (
+                  <tr key={agent.id}>
+                    <td>{agent.name}</td>
+                    <td>{agent.assigned}</td>
+                    <td>{agent.open}</td>
+                    <td>{agent.calls}</td>
+                    <td>{agent.connected}</td>
+                    <td>{formatDuration(agent.durationSeconds)}</td>
+                    <td>{agent.sales}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {isManager && (
@@ -530,7 +588,13 @@ export default function LeadsWorkspace({ user, csrf }: Props) {
                   {lead.calls.map((call) => (
                     <div className="history-entry" key={call.id}>
                       <strong>{call.statusLabel}</strong>
-                      <span>{formatDate(call.startedAt)} · {call.actorName}</span>
+                      <span>
+                        {formatDate(call.startedAt)} · {call.actorName}
+                        {call.durationSeconds > 0 && ` · Durée ${formatDuration(call.durationSeconds)}`}
+                      </span>
+                      {call.answeredAt > 0 && <p>Décroché à {formatDate(call.answeredAt)}</p>}
+                      {call.provider && <p>Provider · {call.provider}{call.technicalResult ? ` · ${call.technicalResult}` : ''}</p>}
+                      {call.substatus && <p>Sous-motif · {call.substatus}</p>}
                       {call.comment && <p>{call.comment}</p>}
                     </div>
                   ))}

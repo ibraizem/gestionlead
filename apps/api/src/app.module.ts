@@ -18,6 +18,9 @@ import { AgentStateController } from './agents/agent-state.controller.js';
 import { AgentStateService } from './agents/agent-state.service.js';
 import { AgentRealtimeService } from './agents/agent-realtime.service.js';
 import { AgentRealtimeGateway } from './agents/agent-realtime.gateway.js';
+import { Campaigns1766351000000 } from './database/campaigns.migration.js';
+import { CampaignsController } from './campaigns/campaigns.controller.js';
+import { CampaignsService } from './campaigns/campaigns.service.js';
 
 const databasePath = resolve(
   process.cwd(),
@@ -38,6 +41,7 @@ mkdirSync(dirname(databasePath), { recursive: true });
         InitialSchema1766150000000,
         AgentPreview1766250000000,
         AgentState1766350000000,
+        Campaigns1766351000000,
       ],
       logging: false,
     }),
@@ -48,6 +52,7 @@ mkdirSync(dirname(databasePath), { recursive: true });
     UsersController,
     LeadsController,
     AgentStateController,
+    CampaignsController,
   ],
   providers: [
     AppService,
@@ -56,6 +61,7 @@ mkdirSync(dirname(databasePath), { recursive: true });
     AgentStateService,
     AgentRealtimeService,
     AgentRealtimeGateway,
+    CampaignsService,
   ],
 })
 export class AppModule {}

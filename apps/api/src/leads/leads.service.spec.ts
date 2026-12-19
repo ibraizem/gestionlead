@@ -167,6 +167,10 @@ describe('LeadsService', () => {
     await expect(leadsService.listCallbacksToday(agent)).resolves.toContainEqual(
       expect.objectContaining({ id: callback.id, scope: 'personal', leadId: assigned.id }),
     );
+    await expect(leadsService.cancelCallback(agent, callback.id)).resolves.toEqual({ ok: true });
+    await expect(leadsService.listCallbacksToday(agent)).resolves.not.toContainEqual(
+      expect.objectContaining({ id: callback.id }),
+    );
     await agentStateService.setMyState(agent, { state: 'AVAILABLE' });
     const telephonyLeadsService = new LeadsService(
       dataSource,

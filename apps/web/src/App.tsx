@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import LeadsWorkspace from './LeadsWorkspace'
+import CrmWorkspace from './CrmWorkspace'
 import AgentWorkspace from './agent/AgentWorkspace'
 import './App.css'
 
@@ -26,12 +26,6 @@ type AppState =
   | { kind: 'setup' }
   | { kind: 'login' }
   | { kind: 'authenticated'; user: User; csrf: string }
-
-const roleLabels: Record<Role, string> = {
-  admin: 'Administrateur',
-  manager: 'Responsable',
-  agent: 'Agent',
-}
 
 function messageFrom(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== 'object') return fallback
@@ -185,17 +179,17 @@ function App() {
     <main className={state.kind === 'authenticated' && state.user.role === 'agent' ? 'shell shell-agent' : 'shell'}>
       <header className="topbar">
         <div>
-          <p className="eyebrow">The Wave · Pilotage & appels</p>
-          <h1>Gestion des leads</h1>
+          <h1>Gestion Leads</h1>
         </div>
         {state.kind === 'authenticated' && (
-          <div className="user-chip">
-            <span>{roleLabels[state.user.role]}</span>
-            <strong>{state.user.name}</strong>
+          <div className="topbar-actions">
+            {state.user.role === 'agent' && <div id="agent-topbar-content" className="agent-topbar-content" />}
+            <button className="topbar-logout secondary-button" onClick={() => void logout()} disabled={formPending}>
+              Se déconnecter
+            </button>
           </div>
         )}
       </header>
-
       {state.kind === 'loading' && (
         <section className="auth-card card" role="status">Vérification de la session…</section>
       )}
@@ -306,32 +300,14 @@ function App() {
 
       {state.kind === 'authenticated' && !state.user.mustChangePassword && (
         <>
-          <section className="welcome card">
-            <div className="welcome-copy">
-              <p className="eyebrow">Bienvenue, {state.user.name}</p>
-              <h2>Votre espace de travail est prêt.</h2>
-              <p>
-                Votre session sécurisée vous donne accès aux fonctionnalités de votre rôle :
-                {` ${roleLabels[state.user.role].toLowerCase()}.`}
-              </p>
-            </div>
-            <button className="secondary-button" onClick={() => void logout()} disabled={formPending}>
-              Se déconnecter
-            </button>
-          </section>
           {formMessage && <p className="form-message global-message" role="alert">{formMessage}</p>}
           {state.user.role === 'agent' ? (
             <AgentWorkspace
               user={state.user}
               csrf={state.csrf}
-              onLogout={() => void logout()}
-              logoutPending={formPending}
             />
           ) : (
-            <>
-              <LeadsWorkspace user={state.user} csrf={state.csrf} />
-              {state.user.role === 'admin' && <AdminUsersPanel csrf={state.csrf} />}
-            </>
+            <CrmWorkspace csrf={state.csrf} />
           )}
         </>
       )}
@@ -339,111 +315,5 @@ function App() {
   )
 }
 
-type Account = Pick<User, 'id' | 'name' | 'email' | 'role'> & {
-  active: boolean
-  createdAt: number
-}
-
-function AdminUsersPanel({ csrf }: { csrf: string }) {
-  const [users, setUsers] = useState<Account[]>([])
-  const [message, setMessage] = useState('')
-  const [temporaryPassword, setTemporaryPassword] = useState('')
-  const [pending, setPending] = useState(false)
-
-  const refreshUsers = useCallback(async () => {
-    const response = await fetch('/api/users')
-    const payload = await responseJson(response)
-    if (!response.ok) throw new Error(messageFrom(payload, 'Impossible de charger les comptes.'))
-    setUsers(payload as Account[])
-  }, [])
-
-  useEffect(() => {
-    void refreshUsers().catch((error: unknown) => {
-      setMessage(error instanceof Error ? error.message : 'Impossible de charger les comptes.')
-    })
-  }, [refreshUsers])
-
-  async function createAccount(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const formElement = event.currentTarget
-    const form = new FormData(formElement)
-    setMessage('')
-    setTemporaryPassword('')
-    setPending(true)
-    try {
-      const response = await fetch('/api/users', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': csrf,
-        },
-        body: JSON.stringify({
-          name: String(form.get('name') ?? ''),
-          email: String(form.get('email') ?? ''),
-          role: String(form.get('role') ?? ''),
-        }),
-      })
-      const payload = await responseJson(response)
-      if (!response.ok) throw new Error(messageFrom(payload, 'La création du compte a échoué.'))
-      const created = payload as { temporaryPassword: string }
-      setTemporaryPassword(created.temporaryPassword)
-      formElement.reset()
-      await refreshUsers()
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Une erreur est survenue.')
-    } finally {
-      setPending(false)
-    }
-  }
-
-  return (
-    <section className="accounts-panel card">
-      <div className="panel-heading">
-        <div>
-          <p className="eyebrow">Administration</p>
-          <h2>Comptes d’équipe</h2>
-        </div>
-        <span className="account-count">{users.length} compte{users.length === 1 ? '' : 's'}</span>
-      </div>
-      <form className="account-form" onSubmit={(event) => void createAccount(event)}>
-        <label>
-          Nom
-          <input name="name" autoComplete="name" maxLength={100} required />
-        </label>
-        <label>
-          E-mail
-          <input name="email" type="email" autoComplete="off" maxLength={254} required />
-        </label>
-        <label>
-          Rôle
-          <select name="role" defaultValue="agent">
-            <option value="agent">Agent</option>
-            <option value="manager">Responsable</option>
-            <option value="admin">Administrateur</option>
-          </select>
-        </label>
-        <button className="primary-button" disabled={pending}>
-          {pending ? 'Création…' : 'Créer le compte'}
-        </button>
-      </form>
-      {message && <p className="form-message" role="alert">{message}</p>}
-      {temporaryPassword && (
-        <p className="temporary-password" role="status">
-          Mot de passe temporaire à communiquer une seule fois : <strong>{temporaryPassword}</strong>
-          <span>Le membre devra en choisir un personnel à sa première connexion.</span>
-        </p>
-      )}
-      <div className="account-list">
-        {users.map((user) => (
-          <div className="account-row" key={user.id}>
-            <div><strong>{user.name}</strong><span>{user.email}</span></div>
-            <span className="account-role">{roleLabels[user.role]}</span>
-          </div>
-        ))}
-        {users.length === 0 && !message && <p className="empty-state">Chargement des comptes…</p>}
-      </div>
-    </section>
-  )
-}
 
 export default App

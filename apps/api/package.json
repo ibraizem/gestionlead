@@ -13,6 +13,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "bun prisma/seed.ts",
+    "db:typeorm:seed": "bun src/database/typeorm-seed.ts",
     "db:studio": "prisma studio",
     "db:pg:generate": "prisma generate --schema prisma/postgresql/schema.prisma",
     "db:pg:migrate": "prisma migrate dev --schema prisma/postgresql/schema.prisma",

@@ -194,13 +194,21 @@ export class LeadsService implements OnModuleDestroy {
         (SELECT COUNT(*) FROM leads l LEFT JOIN statuses s ON s.code = l.status_code
           WHERE l.assigned_to = u.id AND (l.status_code IS NULL OR s.kind = 'retry')) AS open,
         (SELECT COUNT(*) FROM calls c WHERE c.actor_id = u.id AND c.finished_at IS NOT NULL AND c.cancelled = 0) AS calls,
+        (SELECT COUNT(*) FROM calls c WHERE c.actor_id = u.id AND c.finished_at IS NOT NULL AND c.cancelled = 0
+          AND (c.answered_at IS NOT NULL OR c.telephony_result = 'answered')) AS connected,
+        (SELECT COALESCE(SUM(c.duration_seconds), 0) FROM calls c
+          WHERE c.actor_id = u.id AND c.finished_at IS NOT NULL AND c.cancelled = 0) AS durationSeconds,
         (SELECT COUNT(*) FROM calls c WHERE c.actor_id = u.id AND c.status_code = 'sale') AS sales
        FROM users u WHERE u.role = 'agent' AND u.active = 1
        ORDER BY u.name COLLATE NOCASE`,
     );
     const callRows = (await this.dataSource.query(
-      'SELECT COUNT(*) AS total FROM calls WHERE finished_at IS NOT NULL AND cancelled = 0',
-    )) as Array<{ total: number }>;
+      `SELECT COUNT(*) AS total,
+        COALESCE(SUM(duration_seconds), 0) AS durationSeconds,
+        SUM(CASE WHEN answered_at IS NOT NULL OR telephony_result = 'answered' THEN 1 ELSE 0 END) AS connected
+       FROM calls
+       WHERE finished_at IS NOT NULL AND cancelled = 0`,
+    )) as Array<{ total: number; durationSeconds: number; connected: number }>;
     return {
       total: totals[0]?.total ?? 0,
       unassigned: totals[0]?.unassigned ?? 0,
@@ -208,6 +216,8 @@ export class LeadsService implements OnModuleDestroy {
       byStatus,
       agents,
       calls: callRows[0]?.total ?? 0,
+      callDurationSeconds: callRows[0]?.durationSeconds ?? 0,
+      connectedCalls: callRows[0]?.connected ?? 0,
     };
   }
 
@@ -499,6 +509,54 @@ export class LeadsService implements OnModuleDestroy {
     }));
   }
 
+  async cancelCallback(request: Request, callbackId: string) {
+    const user = (await this.authService.requireSession(request, true)).user;
+    const rows = (await this.dataSource.query(
+      `SELECT id, lead_id, agent_id, scope, scheduled_at, completed_at
+       FROM callbacks WHERE id = ?`,
+      [callbackId],
+    )) as Array<{
+      id: string;
+      lead_id: string;
+      agent_id: string | null;
+      scope: 'personal' | 'global';
+      scheduled_at: number;
+      completed_at: number | null;
+    }>;
+    const callback = rows[0];
+    if (!callback) throw new NotFoundException('Rappel introuvable.');
+    if (callback.completed_at) throw new ConflictException('Ce rappel est déjà terminé.');
+    if (callback.scope === 'personal' && callback.agent_id !== user.id) {
+      throw new ForbiddenException('Seul le propriétaire peut annuler ce rappel.');
+    }
+    if (callback.scope === 'global' && user.role === 'agent') {
+      throw new ForbiddenException('Seul un responsable peut annuler un rappel partagé.');
+    }
+
+    const now = Date.now();
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        'UPDATE callbacks SET completed_at = ? WHERE id = ? AND completed_at IS NULL',
+        [now, callbackId],
+      );
+      const nextCallbacks = (await manager.query(
+        `SELECT scheduled_at FROM callbacks
+         WHERE lead_id = ? AND completed_at IS NULL
+           AND (scope = 'global' OR agent_id = ?)
+         ORDER BY scheduled_at LIMIT 1`,
+        [callback.lead_id, user.id],
+      )) as Array<{ scheduled_at: number }>;
+      await manager.query(
+        'UPDATE leads SET callback_at = ?, updated_at = ? WHERE id = ?',
+        [nextCallbacks[0]?.scheduled_at ?? null, now, callback.lead_id],
+      );
+      await this.audit(manager, user.id, 'callback.cancel', 'callback', callbackId, {
+        leadId: callback.lead_id,
+      });
+    });
+    return { ok: true };
+  }
+
   async scheduleCallback(request: Request, leadId: string, input: unknown) {
     const user = (await this.authService.requireSession(request, true)).user;
     await this.getLeadForUser(leadId, user);
@@ -640,7 +698,12 @@ export class LeadsService implements OnModuleDestroy {
       throw new ForbiddenException('Seul le membre ayant démarré cet appel peut l’interrompre.');
     }
     if (call.finished_at) throw new ConflictException('Cet appel est déjà clôturé.');
-    if (call.telephony_call_id && !call.ended_at && this.telephonyProvider) {
+    if (
+      call.telephony_call_id &&
+      !call.ended_at &&
+      this.telephonyProvider &&
+      this.telephonyProvider.name !== 'uri'
+    ) {
       await this.telephonyProvider.hangup(call.telephony_call_id);
     }
 
@@ -784,6 +847,55 @@ export class LeadsService implements OnModuleDestroy {
       await this.audit(manager, user.id, 'note.create', 'note', id, { leadId });
     });
     return { id, createdAt, actorName: user.name, body: note };
+  }
+
+  async updateLeadStatus(request: Request, leadId: string, input: unknown) {
+    const user = (await this.authService.requireSession(request, true)).user;
+    await this.getLeadForUser(leadId, user);
+    const body = this.asObject(input);
+    const statusCode = this.cleanText(body.statusCode, 40)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '');
+    const statuses = (await this.dataSource.query(
+      'SELECT code, kind FROM statuses WHERE code = ? AND active = 1',
+      [statusCode],
+    )) as Array<{ code: string; kind: 'final' | 'retry' }>;
+    const status = statuses[0];
+    if (!status) throw new BadRequestException('Choisissez un statut actif.');
+
+    const callbackAt = status.kind === 'retry'
+      ? this.callbackAt(body.callbackAt)
+      : null;
+    if (status.kind === 'retry' && (!callbackAt || callbackAt <= Date.now())) {
+      throw new BadRequestException('Choisissez une date de rappel située dans le futur.');
+    }
+
+    const now = Date.now();
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        'UPDATE leads SET status_code = ?, callback_at = ?, updated_at = ? WHERE id = ?',
+        [statusCode, callbackAt, now, leadId],
+      );
+      await manager.query(
+        `UPDATE callbacks SET completed_at = ?
+         WHERE lead_id = ? AND completed_at IS NULL
+           AND (scope = 'global' OR agent_id = ?)`,
+        [now, leadId, user.id],
+      );
+      if (status.kind === 'retry' && callbackAt) {
+        await manager.query(
+          `INSERT INTO callbacks
+            (id, lead_id, agent_id, scope, scheduled_at, created_by, created_at)
+           VALUES (?, ?, ?, 'personal', ?, ?, ?)`,
+          [randomUUID(), leadId, user.id, callbackAt, user.id, now],
+        );
+      }
+      await this.audit(manager, user.id, 'lead.status.update', 'lead', leadId, {
+        statusCode,
+        callbackAt,
+      });
+    });
+    return { ok: true, statusCode, callbackAt };
   }
 
   async updateLead(request: Request, leadId: string, input: unknown) {

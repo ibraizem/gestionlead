@@ -113,6 +113,23 @@ export class LeadsController {
     return this.leadsService.addNote(request, leadId, body);
   }
 
+  @Post('callbacks/:id/cancel')
+  cancelCallback(
+    @Req() request: Request,
+    @Param('id') callbackId: string,
+  ) {
+    return this.leadsService.cancelCallback(request, callbackId);
+  }
+
+  @Patch('leads/:id/status')
+  updateLeadStatus(
+    @Req() request: Request,
+    @Param('id') leadId: string,
+    @Body() body: unknown,
+  ) {
+    return this.leadsService.updateLeadStatus(request, leadId, body);
+  }
+
   @Post('leads/:id/callbacks')
   scheduleCallback(
     @Req() request: Request,

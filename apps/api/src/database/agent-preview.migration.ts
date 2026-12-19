@@ -30,8 +30,15 @@ export class AgentPreview1766250000000 implements MigrationInterface {
       `INSERT OR IGNORE INTO statuses
         (code, label, color, kind, connected, active, position)
        VALUES
-        ('refusal_proximus', 'Refus : mécontent Proximus', '#c34d55', 'final', 1, 1, 4),
-        ('refusal_no_answer', 'Refus de répondre', '#c34d55', 'final', 1, 1, 5)`,
+        ('refusal_proximus', 'Refus : mécontent de Proximus', '#c34d55', 'final', 1, 1, 4),
+        ('refusal_left_proximus', 'Vient de quitter Proximus', '#c34d55', 'final', 1, 1, 5),
+        ('refusal_no_answer', 'Refus de répondre', '#c34d55', 'final', 1, 1, 6),
+        ('bad_target_age', 'Hors cible : âge', '#c77918', 'final', 1, 1, 7),
+        ('bad_target_administration', 'Sous administration de biens', '#c77918', 'final', 1, 1, 8),
+        ('bad_target_belgium', 'Quitte la Belgique', '#c77918', 'final', 1, 1, 9),
+        ('bad_target_debt', 'Dette', '#c77918', 'final', 1, 1, 10),
+        ('bad_target_technical', 'Techniquement impossible', '#c77918', 'final', 1, 1, 11),
+        ('bad_target_full_proximus', 'Full Proximus', '#c77918', 'final', 1, 1, 12)`,
     ];
 
     for (const statement of columns) {
