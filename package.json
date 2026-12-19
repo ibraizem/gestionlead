@@ -1,0 +1,21 @@
+{
+  "name": "gestionlead",
+  "private": true,
+  "packageManager": "bun@1.5.0",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB \"bun --cwd apps/api run start:dev\" \"bun --cwd apps/web run dev\"",
+    "dev:api": "bun --cwd apps/api run start:dev",
+    "dev:web": "bun --cwd apps/web run dev",
+    "build": "bun --cwd apps/api run build && bun --cwd apps/web run build",
+    "test": "bun --cwd apps/api run test",
+    "legacy:start": "node --disable-warning=ExperimentalWarning server.mjs",
+    "legacy:test": "node --disable-warning=ExperimentalWarning --test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

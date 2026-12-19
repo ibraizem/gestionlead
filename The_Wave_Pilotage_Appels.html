@@ -1,185 +1,43 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>The Wave — Appels & suivi des leads</title>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<style>
-:root{--bg:#f2f5fa;--pn:#fff;--ink:#16213a;--mu:#6b7689;--ln:#e6eaf2;--bl:#315efb;--gr:#138a63;--sh:0 6px 22px rgba(26,42,75,.07)}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,Segoe UI,Arial,sans-serif}
-header{background:linear-gradient(115deg,#12213f,#2a5399);color:#fff;padding:16px max(18px,calc((100% - 1280px)/2)) 46px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
-.br{font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:.7;font-weight:700}h1{font-size:22px;margin:2px 0}
-header .r{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-main{max-width:1280px;margin:-32px auto 0;padding:0 18px 40px}
-.pn,.kpi{background:var(--pn);border:1px solid var(--ln);border-radius:14px;box-shadow:var(--sh)}.pn{padding:16px;margin-bottom:14px;min-width:0}
-input,select,textarea{font:inherit;border:1px solid #d9dfeb;border-radius:8px;padding:8px 10px;background:#fff;color:var(--ink);min-height:38px}textarea{width:100%;resize:vertical}
-button,.btn{border:0;border-radius:8px;padding:9px 13px;font-weight:700;cursor:pointer;background:var(--bl);color:#fff;font-size:13px;text-decoration:none;display:inline-block}
-.s{background:#edf1f8!important;color:#29364c!important}.tab{background:#ffffff22;color:#fff}.tab.on{background:#fff;color:#12213f}
-h2{font-size:16px;margin:0 0 4px}.hint,.mu{color:var(--mu);font-size:12px}h3.sec{font-size:12px;color:var(--mu);text-transform:uppercase;letter-spacing:1.2px;margin:22px 0 10px}
-.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:14px}.kpi{padding:12px 14px;border-top:4px solid var(--c)}.kpi .l{font-size:10.5px;color:var(--mu);font-weight:700;text-transform:uppercase;letter-spacing:.5px}.kpi .v{font-size:26px;font-weight:800;color:var(--c);line-height:1.2}.kpi .u{font-size:11.5px;color:var(--mu)}
-.wrk{display:grid;grid-template-columns:340px 1fr;gap:14px;align-items:start}
-.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.chip{background:#edf1f8;color:#29364c;border-radius:20px;padding:5px 11px;font-size:12px;font-weight:700;cursor:pointer;border:0}.chip.on{background:var(--bl);color:#fff}
-#list{max-height:68vh;overflow:auto;margin:0 -6px}.it{padding:9px 10px;border-radius:10px;cursor:pointer;border:1px solid transparent;display:flex;justify-content:space-between;gap:8px;align-items:center}.it:hover{background:#f6f8fd}.it.on{background:#eef2ff;border-color:#c9d5ff}.it b{display:block}
-.bd{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;background:var(--c,#edf2ff);color:#fff;white-space:nowrap}.bd.l{background:#edf2ff;color:#3152c5}.bd.w{background:#fde8ea;color:#b02a37}
-.ph{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.call{font-size:20px;padding:13px 22px;background:var(--gr)}.tm{font-weight:800;font-variant-numeric:tabular-nums;color:var(--gr)}
-.info{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}.info div{background:#f6f8fc;border-radius:9px;padding:7px 10px}.info span{display:block;font-size:10.5px;color:var(--mu);text-transform:uppercase;font-weight:700}
-.sg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:12px 0 8px}.sg button{background:var(--c);padding:12px 8px}
-.sub{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.sub button{background:#fdf0dc;color:#8a5200}
-.hist{font-size:12.5px;border-left:3px solid var(--ln);padding-left:10px;margin:10px 0}.hist div{margin:3px 0}
-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th{text-align:left;color:#647087;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;background:#f7f8fb;padding:9px;position:sticky;top:0}td{padding:8px 9px;border-bottom:1px solid var(--ln)}td.n,th.n{text-align:right}tbody tr:hover{background:#f8faff}.tot td{font-weight:800;background:#f7f9fc}
-.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;background:var(--c)}.bar{height:8px;background:#edf0f5;border-radius:9px;overflow:hidden;min-width:60px}.bar span{display:block;height:100%;background:var(--c,#5477f4)}
-.g2{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}.scroll{overflow-x:auto}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.fl{display:flex;flex-direction:column;gap:3px}.fl label{font-size:10px;text-transform:uppercase;color:var(--mu);font-weight:700}
-.chart{display:flex;align-items:flex-end;gap:5px;height:140px;overflow-x:auto;padding-top:14px;margin-bottom:10px;border-bottom:1px solid var(--ln)}.col{flex:1;min-width:28px;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:10px;color:var(--mu)}.col i{display:flex;flex-direction:column;justify-content:flex-end;width:100%;background:#dbe4ff;border-radius:4px 4px 0 0}.col b{display:block;background:var(--bl);border-radius:4px 4px 0 0}.col em{font-style:normal;color:var(--gr);font-weight:800;font-size:11px}
-#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#16213a;color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:9;font-weight:600}
-.empty{padding:34px;text-align:center;color:var(--mu)}
-@media(max-width:1000px){.kpis{grid-template-columns:repeat(3,1fr)}.wrk,.g2{grid-template-columns:1fr}#list{max-height:40vh}}
-@media(max-width:520px){.info{grid-template-columns:1fr 1fr}.kpis{grid-template-columns:1fr 1fr}}
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12213f">
+  <title>The Wave — Gestion des leads</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script defer src="/app.js"></script>
+  <style>
+    :root{color-scheme:light;--bg:#f2f5fa;--panel:#fff;--ink:#16213a;--muted:#6b7689;--line:#e6eaf2;--blue:#315efb;--green:#138a63;--red:#b02a37;--shadow:0 6px 22px rgba(26,42,75,.07)}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,Segoe UI,Arial,sans-serif}
+    header{background:linear-gradient(115deg,#12213f,#2a5399);color:#fff;padding:16px max(18px,calc((100% - 1280px)/2)) 42px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+    h1{font-size:22px;margin:2px 0}.brand{font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:.75;font-weight:700}
+    .head-actions,.nav,.row,.inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.head-actions{justify-content:flex-end}
+    main{max-width:1280px;margin:-28px auto 0;padding:0 18px 40px}.panel,.kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}.panel{padding:16px;margin-bottom:14px;min-width:0}
+    h2{font-size:16px;margin:0 0 5px}h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin:18px 0 9px}
+    .muted,.hint{color:var(--muted);font-size:12px}.hint{margin:3px 0 12px}
+    input,select,textarea{font:inherit;border:1px solid #d9dfeb;border-radius:8px;padding:9px 10px;background:#fff;color:var(--ink);min-height:40px;max-width:100%}input[type=checkbox]{min-height:0}textarea{width:100%;resize:vertical}
+    label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:var(--muted)}label.check{flex-direction:row;align-items:center}
+    button,.button{border:0;border-radius:8px;padding:9px 13px;font-weight:700;cursor:pointer;background:var(--blue);color:#fff;font-size:13px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px}
+    button:disabled{opacity:.55;cursor:not-allowed}.secondary{background:#edf1f8!important;color:#29364c!important}.danger{background:#fde8ea!important;color:var(--red)!important}.nav-button{background:#ffffff22;color:#fff}.nav-button.active{background:#fff;color:#12213f}.call-button{background:var(--green);font-size:15px;padding:12px 17px}
+    .kpis{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:10px;margin-bottom:14px}.kpi{padding:12px 14px;border-top:4px solid var(--kpi-color,var(--blue))}.kpi .label{font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase}.kpi .value{font-size:25px;font-weight:800;color:var(--kpi-color,var(--blue));line-height:1.25}
+    .work-grid{display:grid;grid-template-columns:minmax(260px,350px) minmax(0,1fr);gap:14px;align-items:start}.lead-list{max-height:68vh;overflow:auto}.lead-item{padding:10px;border-radius:9px;border:1px solid transparent;display:flex;justify-content:space-between;gap:8px;cursor:pointer}.lead-item:hover{background:#f6f8fd}.lead-item.selected{background:#eef2ff;border-color:#c9d5ff}.lead-item strong{display:block}.lead-item small{display:block;color:var(--muted)}.badge{display:inline-block;padding:3px 8px;border-radius:20px;font-size:11px;font-weight:700;color:#fff;white-space:nowrap}.badge.neutral{background:#edf2ff;color:#3152c5}.badge.due{background:#fde8ea;color:#b02a37}
+    .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.chip{background:#edf1f8;color:#29364c;border-radius:20px;padding:5px 11px;font-size:12px;font-weight:700;border:0;min-height:30px}.chip.active{background:var(--blue);color:#fff}
+    .info-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}.info-cell{background:#f6f8fc;border-radius:9px;padding:8px 10px;overflow-wrap:anywhere}.info-cell span{display:block;font-size:10px;color:var(--muted);text-transform:uppercase;font-weight:700}
+    .status-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:8px;margin:12px 0}.status-button{background:var(--status-color);min-height:44px}.history{font-size:12.5px;border-left:3px solid var(--line);padding-left:11px;margin:12px 0}.history-item{padding:5px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.history-item:last-child{border-bottom:0}
+    .admin-grid,.dashboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th{text-align:left;color:#647087;font-size:10px;text-transform:uppercase;background:#f7f8fb;padding:9px;white-space:nowrap}td{padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:middle}tbody tr:hover{background:#f8faff}.table-controls{min-width:110px}
+    .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.empty{padding:34px;text-align:center;color:var(--muted)}.empty strong{color:var(--ink)}.section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.error{color:var(--red);font-weight:700}.success{color:var(--green);font-weight:700}
+    #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#16213a;color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:9;font-weight:600;max-width:calc(100vw - 24px)}
+    @media(max-width:900px){.work-grid,.admin-grid,.dashboard-grid{grid-template-columns:1fr}.lead-list{max-height:38vh}.kpis{grid-template-columns:repeat(2,minmax(120px,1fr))}}
+    @media(max-width:520px){header{padding-bottom:38px}.head-actions{justify-content:flex-start}.info-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid{grid-template-columns:1fr}.panel{padding:13px}main{padding-left:10px;padding-right:10px}}
+  </style>
 </head>
 <body>
-<header><div><div class="br">The Wave · Pilotage & appels</div><h1>Suivi des leads en temps réel</h1></div>
-<div class="r"><select id="me" title="Qui es-tu ?"></select><button class="tab on" id="t1">📞 Mes leads</button><button class="tab" id="t2" style="display:none">📊 Pilotage</button></div></header>
-<main id="app"></main><div id="toast"></div>
-<script>
-const $=id=>document.getElementById(id);
-const norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=n=>Math.round(n).toLocaleString('fr-FR');
-const pct=(n,d)=>d?((n/d)*100).toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1})+' %':'0,0 %';
-// [libellé, couleur, f=final / r=à relancer, décroché ?]
-const ST=[['Vente','#138a63','f',1],['Rappel','#315efb','r',1],['Refus : Pas intéressé','#c34d55','f',1],['Refus : Trop cher','#c34d55','f',1],['Refus : mécontent Proximus','#c34d55','f',1],['Refus de répondre','#c34d55','f',1],['Hors cible','#c77918','f',1],['Faux Numéro','#7a6fb0','f',1],['Hors service','#7a6fb0','f',0],['DNCM','#7a6fb0','f',0],['Répondeur','#8a94a6','r',0],['NRP','#8a94a6','r',0]];
-const SM=Object.fromEntries(ST.map(s=>[s[0],s]));
-const HCR=['Techniquement impossible','Déjà client','Âge','Autres langues','Gestion employeur','Dette','Full Proximus','Administrateur de biens','Non décisionnaire','Quitte la Belgique'];
-const isDec=s=>SM[s]?.[3]===1,isRetry=s=>SM[s]?.[2]==='r',isOpen=l=>!l.st||isRetry(l.st);
-let LEADS=new Map(),CFG={agents:[],scheme:'none'},db=null,mgr=true,me='',tab='mine',flt='todo',sel=null,q='',dkey='',F={a:'',f:'',t:''};
-try{me=localStorage.getItem('wave_me')||''}catch(e){}
-const toast=m=>{const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)};
-const persist=()=>{try{localStorage.setItem('wave_leads',JSON.stringify([...LEADS.values()]));localStorage.setItem('wave_cfg',JSON.stringify(CFG))}catch(e){}};
-async function save(l){LEADS.set(l.id,l);if(db){try{await db.doc('leads/'+l.id).set(l)}catch(e){toast('Enregistrement refusé ('+(e.code||'erreur')+')')}}else persist()}
-async function saveCfg(){if(db){try{await db.doc('config/main').set(CFG)}catch(e){toast('Réglages refusés ('+(e.code||'erreur')+')')}}else persist()}
-function classify(raw){const s=norm(raw);if(!s)return '';
- if(s.includes('dncm')||s.includes('d n c m'))return 'DNCM';if(s.includes('faux numero'))return 'Faux Numéro';if(s.includes('hors service'))return 'Hors service';
- if(s.includes('nrp'))return 'NRP';if(s.includes('rappel'))return 'Rappel';if(s.includes('vente'))return 'Vente';
- if(s.includes('refus')){if(s.includes('trop cher'))return ST[3][0];if(s.includes('pas interesse'))return ST[2][0];if(s.includes('mecontent'))return ST[4][0];if(s.includes('repondre'))return ST[5][0]}
- if(s.includes('hors cible')||s.includes('techniquement impossible')||/\bdette\b/.test(s))return 'Hors cible';if(s.includes('repondeur'))return 'Répondeur';return ''}
-function dial(p){let d=String(p||'').replace(/\D/g,'');if(!d)return '';if(d.startsWith('00'))d=d.slice(2);else if(d.startsWith('0'))d='32'+d.slice(1);return '+'+d}
-function pDate(v){if(v instanceof Date&&!isNaN(v))return v;if(v){const d=new Date(String(v).replace(/([+-]\d\d)(\d\d)$/,'$1:$2'));if(!isNaN(d))return d}return null}
-const dstr=t=>{const d=new Date(t);return d.toLocaleDateString('fr-FR')+' '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})};
-const dkeyOf=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
-const myLeads=()=>[...LEADS.values()].filter(l=>!me?mgr:l.ag===me);
-function qkey(l){const n=Date.now(),lc=l.calls[l.calls.length-1];if(l.rb)return l.rb<=n?[0,l.rb]:[3,l.rb];if(!l.st)return [1,Date.parse(l.ts)||0];return [2,lc&&lc.t||0]}
-const cmpK=(a,b)=>{const x=qkey(a),y=qkey(b);return x[0]-y[0]||x[1]-y[1]};
-function list(){let ls=myLeads();const n=Date.now();
- if(flt==='todo')ls=ls.filter(isOpen);else if(flt==='rb')ls=ls.filter(l=>l.st==='Rappel');else if(flt==='done')ls=ls.filter(l=>!isOpen(l));
- if(q){const k=norm(q);ls=ls.filter(l=>norm(l.n+' '+l.p+' '+l.cp+' '+l.e).includes(k))}
- return ls.sort(flt==='done'?(a,b)=>(b.calls.at(-1)?.t||0)-(a.calls.at(-1)?.t||0):cmpK)}
-function draw(){const s=$('me');const opts=CFG.agents.slice();if(me&&!opts.includes(me))opts.push(me);
- s.innerHTML='<option value="">'+(mgr?'Tous les agents':'Qui es-tu ?')+'</option>'+opts.map(a=>`<option ${a===me?'selected':''}>${esc(a)}</option>`).join('');
- $('t2').style.display=mgr?'':'none';$('t1').classList.toggle('on',tab==='mine');$('t2').classList.toggle('on',tab==='mgr');
- if(tab==='mgr'&&mgr){if(!$('mgrv')||!document.activeElement||!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))drawMgr()}else drawMine()}
-function drawMine(){
- if(!$('list')){$('app').innerHTML=`<div id="cnt" class="kpis"></div><div class="wrk"><section class="pn"><div class="chips" id="chips"></div><input id="q" placeholder="Rechercher nom, numéro, code postal…" style="width:100%;margin-bottom:8px"><div id="list"></div></section><section class="pn" id="det"></section></div>`;$('q').oninput=e=>{q=e.target.value;drawMine()}}
- const all=myLeads(),t0=new Date().setHours(0,0,0,0),ev=all.flatMap(l=>l.calls.filter(c=>c.t>=t0&&c.by===me));
- const K=[['À traiter',all.filter(isOpen).length,'leads ouverts','#315efb'],['Rappels dus',all.filter(l=>l.st==='Rappel'&&l.rb<=Date.now()).length,'à rappeler maintenant','#c77918'],['Appels aujourd\'hui',ev.length,'enregistrés','#0e7c86'],['Décrochés',ev.filter(c=>isDec(c.s)).length,'aujourd\'hui','#5b6bd6'],['Ventes',ev.filter(c=>c.s==='Vente').length,'aujourd\'hui','#138a63'],['Traités',all.filter(l=>!isOpen(l)).length,'leads clôturés','#8a94a6']];
- $('cnt').innerHTML=K.map(k=>`<div class="kpi" style="--c:${k[3]}"><div class="l">${k[0]}</div><div class="v">${fmt(k[1])}</div><div class="u">${k[2]}</div></div>`).join('');
- const C={todo:all.filter(isOpen).length,rb:all.filter(l=>l.st==='Rappel').length,done:all.filter(l=>!isOpen(l)).length,all:all.length};
- $('chips').innerHTML=[['todo','À traiter'],['rb','Rappels'],['done','Traités'],['all','Tous']].map(([k,n])=>`<button class="chip ${flt===k?'on':''}" data-f="${k}">${n} · ${C[k]}</button>`).join('');
- $('chips').onclick=e=>{const f=e.target.dataset.f;if(f){flt=f;drawMine()}};
- const ls=list();
- $('list').innerHTML=ls.length?ls.slice(0,200).map(l=>{const a=l.calls.length,c=SM[l.st]?.[1];return `<div class="it ${l.id===sel?'on':''}" data-id="${l.id}"><div><b>${esc(l.n||l.p)}</b><span class="mu">${esc(l.p)} · ${esc(l.cp)}</span></div><div style="text-align:right">${l.st?`<span class="bd" style="--c:${c}">${esc(l.st)}</span>`:'<span class="bd l">Nouveau</span>'}${a?`<div class="mu"><span class="${a>=4&&isOpen(l)?'bd w':''}">${a} appel(s)</span></div>`:''}${l.rb?`<div class="mu">${dstr(l.rb)}</div>`:''}</div></div>`}).join('')+(ls.length>200?`<div class="mu" style="padding:8px">+ ${ls.length-200} autres…</div>`:''):'<div class="empty">Aucun lead dans cette vue.</div>';
- $('list').onclick=e=>{const it=e.target.closest('.it');if(it){sel=it.dataset.id;dkey='';drawMine()}};
- const l=LEADS.get(sel),k=l?l.id+l.calls.length+l.cs:'';if(k!==dkey){dkey=k;detail(l)}}
-function detail(l){const d=$('det');if(!l){d.innerHTML='<div class="empty"><b>Sélectionne un lead</b><br>Clique sur « Appeler », puis choisis le statut : l\'appel est enregistré avec son heure réelle.</div>';return}
- const num=dial(l.p).replace(/^\+/,''),sc=CFG.scheme||'none',href=sc==='none'?'#':sc+':'+num;
- const info=[['Fournisseur actuel',l.pv],['Habitation',l.hab],['Intérêt fibre',l.fi],['Éligibilité fibre',l.el],['Âge',l.age],['Email',l.e],['Adresse',(l.adr||'')+' '+(l.cp||'')],['Lead reçu le',l.ts?dstr(l.ts):''],['Agent',l.ag]];
- d.innerHTML=`<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><h2>${esc(l.n||l.p)}</h2><div class="mu">${esc(l.p)}</div></div><div>${l.st?`<span class="bd" style="--c:${SM[l.st]?.[1]}">${esc(l.st)}</span>`:'<span class="bd l">Nouveau</span>'}</div></div>
- <div class="ph"><a class="btn call" id="callb" href="${esc(href)}">📞 Appeler ${esc(num)}</a><button class="s" id="cpy">Copier le numéro</button><span class="tm" id="tm"></span></div>
- <div class="info">${info.map(([a,b])=>`<div><span>${a}</span>${esc(b)||'—'}</div>`).join('')}</div>
- <div class="mu" style="font-weight:700;text-transform:uppercase;font-size:11px">Statut de l'appel</div>
- <div class="sg">${ST.map(s=>`<button style="--c:${s[1]}" data-s="${esc(s[0])}">${esc(s[0])}</button>`).join('')}</div><div id="sub"></div>
- <textarea id="cm" rows="2" placeholder="Commentaire (facultatif)">${esc(l.cm)}</textarea>
- <div class="hist"><b>Historique</b>${l.calls.length?[...l.calls].reverse().map(c=>`<div>${c.t?dstr(c.t):'date inconnue'} · <b>${esc(c.s)}${c.sr?' ('+esc(c.sr)+')':''}</b> · ${esc(c.by||'')}${c.a&&c.e?' · '+Math.max(1,Math.round((c.e-c.t)/60000))+' min':''}${c.c?' · '+esc(c.c):''}</div>`).join(''):'<div class="mu">Jamais appelé</div>'}</div>`;
- $('callb').onclick=e=>{if(sc==='none')e.preventDefault();try{navigator.clipboard?.writeText(num);toast('Numéro copié : '+num+' — colle-le dans Eyebeam')}catch(x){}if(!l.cs)save({...l,cs:Date.now()})};
- $('cpy').onclick=()=>{navigator.clipboard?.writeText(num);toast('Numéro copié')};
- d.querySelector('.sg').onclick=e=>{const s=e.target.dataset.s;if(!s)return;const sub=$('sub');
-  if(s==='Hors cible'){sub.innerHTML='<div class="sub">'+HCR.map(r=>`<button data-r="${esc(r)}">${esc(r)}</button>`).join('')+'</div>';sub.onclick=ev=>{if(ev.target.dataset.r)setSt(l,s,{sr:ev.target.dataset.r})}}
-  else if(s==='Rappel'){const dv=new Date(Date.now()+36e5-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16);sub.innerHTML=`<div class="row"><input type="datetime-local" id="rbv" value="${dv}"><button id="rbo">Valider le rappel</button></div>`;$('rbo').onclick=()=>{const v=$('rbv').value;if(!v)return;setSt(l,s,{rb:new Date(v).getTime()})}}
-  else{sub.innerHTML='';setSt(l,s,{})}};
- if(l.cs&&!detail.h)detail.h=setInterval(()=>{const x=LEADS.get(sel),t=$('tm');if(!x||!x.cs||!t){clearInterval(detail.h);detail.h=0;if(t)t.textContent='';return}const s=Math.floor((Date.now()-x.cs)/1e3);t.textContent='⏱ '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')},1000)}
-async function setSt(l,s,o){const now=Date.now(),c=($('cm')?.value||'').trim(),ev={t:l.cs||now,e:now,s,by:me||l.ag||'',c,...(l.cs?{a:1}:{}),...(o.sr?{sr:o.sr}:{}),...(o.rb?{rb:o.rb}:{})};
- const ls=list(),i=ls.findIndex(x=>x.id===l.id),next=(ls[i+1]||ls[i-1]||{}).id;
- await save({...l,st:s,cm:c||l.cm,calls:[...l.calls,ev],cs:0,rb:o.rb||0});toast('✔ '+s+' enregistré');
- if(!isOpen({st:s})||s==='Rappel'||true)sel=flt==='done'||flt==='all'?l.id:(next||null);dkey='';drawMine()}
-// ---------- PILOTAGE ----------
-function M(ls){const c={};ls.forEach(l=>{const k=l.st||'Non traité';c[k]=(c[k]||0)+1});const g=k=>c[k]||0,refus=ST.filter(s=>s[0].startsWith('Refus')).reduce((a,s)=>a+g(s[0]),0);
- const dec=ST.filter(s=>s[3]).reduce((a,s)=>a+g(s[0]),0);return{c,total:ls.length,hc:g('Hors cible'),refus,vente:g('Vente'),rappel:g('Rappel'),dec,nt:g('Non traité')}}
-function drawMgr(){
- const lsA=[...LEADS.values()],ags=[...new Set([...CFG.agents,...lsA.map(l=>l.ag).filter(Boolean),...lsA.flatMap(l=>l.calls.map(c=>c.by)).filter(Boolean)])].sort((a,b)=>a.localeCompare(b,'fr'));
- const f0=F.f?new Date(F.f+'T00:00:00').getTime():0,t0=F.t?new Date(F.t+'T23:59:59').getTime():8e15,inR=t=>t>=f0&&t<=t0;
- const ls=lsA.filter(l=>(!F.a||l.ag===F.a)&&(!(F.f||F.t)||inR(Date.parse(l.ts)||0)));
- const ev=lsA.flatMap(l=>l.calls.filter(c=>c.t&&inR(c.t)&&(!F.a||c.by===F.a)).map(c=>({...c,l})));
- const m=M(ls),{total,dec,hc,refus,vente,rappel,nt,c}=m,evD=ev.filter(x=>isDec(x.s));
- const K=[['Leads',total,pct(total-nt,total)+' traités','#315efb'],['Décrochés',dec,pct(dec,total)+' des leads','#0e7c86'],['Hors cible',hc,pct(hc,total)+' des leads','#c77918'],['Refus',refus,pct(refus,total)+' des leads','#c34d55'],['Rappels',rappel,pct(rappel,total)+' des leads','#5b6bd6'],['Ventes',vente,pct(vente,total)+' des leads','#138a63']];
- const first=ls.map(l=>{const f=l.calls.find(x=>x.t&&!x.imp);return f&&Date.parse(l.ts)?(f.t-Date.parse(l.ts))/36e5:null}).filter(x=>x!==null&&x>=0);
- const opn=ls.filter(isOpen),never=opn.filter(l=>!l.calls.length).length,over=opn.filter(l=>l.calls.length>=4).length;
- const rows=[...ST.map(s=>s[0]),'Non traité'].filter(k=>c[k]).map(k=>`<tr style="--c:${SM[k]?.[1]||'#bbb'}"><td><span class="dot"></span>${esc(k)}</td><td class="n">${fmt(c[k])}</td><td class="n">${pct(c[k],total)}</td><td><div class="bar"><span style="width:${total?c[k]/total*100:0}%"></span></div></td></tr>`).join('');
- const agr=ags.map(a=>{const L=lsA.filter(l=>l.ag===a),E=ev.filter(x=>x.by===a),A=E.filter(x=>x.a&&x.e),D=E.filter(x=>isDec(x.s));return{a,L:L.length,o:L.filter(isOpen).length,E:E.length,D:D.length,V:E.filter(x=>x.s==='Vente').length,T:A.length?A.reduce((s,x)=>s+(x.e-x.t),0)/A.length/6e4:0}}).filter(r=>(!F.a||r.a===F.a)&&(r.L||r.E)).sort((x,y)=>y.V-x.V||y.D-x.D);
- const grp=(fn)=>{const mm=new Map();ev.forEach(x=>{const k=fn(x);if(!mm.has(k))mm.set(k,[]);mm.get(k).push(x)});return[...mm].sort((x,y)=>x[0]<y[0]?-1:1)};
- const row=(l,E)=>{const D=E.filter(x=>isDec(x.s)).length,V=E.filter(x=>x.s==='Vente').length;return `<tr><td>${l}</td><td class="n">${E.length}</td><td class="n">${D}</td><td class="n">${pct(D,E.length)}</td><td class="n">${V?'<b>'+V+'</b>':0}</td><td class="n">${pct(V,D)}</td></tr>`};
- const hrs=grp(x=>new Date(x.t).getHours()),days=grp(x=>dkeyOf(x.t)),dm=Math.max(...days.map(d=>d[1].length),1);
- const th='<th>%s</th><th class="n">Appels</th><th class="n">Décrochés</th><th class="n">% décroché</th><th class="n">Ventes</th><th class="n">Vente / décr.</th>';
- const chart=days.length?`<div class="chart">${days.map(([k,E])=>{const D=E.filter(x=>isDec(x.s)).length,V=E.filter(x=>x.s==='Vente').length;return `<div class="col" title="${k} : ${E.length} appels, ${D} décrochés, ${V} vente(s)">${V?'<em>'+V+'</em>':''}<i style="height:${E.length/dm*100}%"><b style="height:${D/E.length*100}%"></b></i><span>${k.slice(8)}/${k.slice(5,7)}</span></div>`}).join('')}</div>`:'';
- const noEv='<div class="empty">Aucun appel horodaté pour l\'instant : les analyses par heure et par jour se rempliront dès que les agents appelleront depuis l\'app.</div>';
- const un=lsA.filter(l=>!l.ag&&isOpen(l)).length;
- $('app').innerHTML=`<div id="mgrv"></div>
- <section class="pn"><div class="row"><div class="fl"><label>Agent</label><select id="fa"><option value="">Tous</option>${ags.map(a=>`<option ${F.a===a?'selected':''}>${esc(a)}</option>`).join('')}</select></div><div class="fl"><label>Du</label><input type="date" id="ff" value="${F.f}"></div><div class="fl"><label>Au</label><input type="date" id="ft" value="${F.t}"></div><button class="s" id="rst">Réinitialiser</button><span class="mu" style="margin-left:auto">${fmt(lsA.length)} leads · ${fmt(ev.length)} appels horodatés · ${db?'partagé en temps réel':'mode local (cet appareil)'}</span></div></section>
- <section class="kpis">${K.map(k=>`<div class="kpi" style="--c:${k[3]}"><div class="l">${k[0]}</div><div class="v">${fmt(k[1])}</div><div class="u">${k[2]}</div></div>`).join('')}</section>
- <div class="g2"><section class="pn"><h2>1. Statuts actuels des leads</h2><div class="hint">Dernier statut de chaque lead</div><table><thead><tr><th>Statut</th><th class="n">Volume</th><th class="n">Poids</th><th></th></tr></thead><tbody>${rows}<tr class="tot"><td>Total</td><td class="n">${fmt(total)}</td><td class="n">100 %</td><td></td></tr></tbody></table></section>
- <section class="pn"><h2>2. Qualité du traitement</h2><div class="hint">Ce que le suivi manuel ne permettait pas de voir</div><table><tbody><tr><td>Leads jamais appelés (ouverts)</td><td class="n"><b>${fmt(never)}</b></td></tr><tr><td>Leads ouverts avec 4 appels ou plus</td><td class="n"><b>${fmt(over)}</b></td></tr><tr><td>Délai moyen réception → 1er appel</td><td class="n"><b>${first.length?(first.reduce((a,b)=>a+b)/first.length).toFixed(1).replace('.',',')+' h':'—'}</b></td></tr><tr><td>Leads non attribués (ouverts)</td><td class="n"><b>${fmt(un)}</b></td></tr><tr><td>Appels passés depuis l'app</td><td class="n"><b>${fmt(ev.filter(x=>x.a).length)}</b></td></tr><tr><td>% décroché (sur appels horodatés)</td><td class="n"><b>${pct(evD.length,ev.length)}</b></td></tr></tbody></table></section></div>
- <h3 class="sec">Performance par agent</h3><section class="pn scroll"><h2>3. Classement des agents</h2><table><thead><tr><th>Agent</th><th class="n">Leads attribués</th><th class="n">À traiter</th><th class="n">Appels</th><th class="n">Décrochés</th><th class="n">% décroché</th><th class="n">Ventes</th><th class="n">Vente / décr.</th><th class="n">Durée moy. (min)</th></tr></thead><tbody>${agr.map(r=>`<tr><td><b>${esc(r.a)}</b></td><td class="n">${r.L}</td><td class="n">${r.o}</td><td class="n">${r.E}</td><td class="n">${r.D}</td><td class="n">${pct(r.D,r.E)}</td><td class="n"><b>${r.V}</b></td><td class="n">${pct(r.V,r.D)}</td><td class="n">${r.T?r.T.toFixed(1).replace('.',','):'—'}</td></tr>`).join('')}</tbody></table></section>
- <h3 class="sec">Analyses sur les vrais horaires d'appel</h3><div class="g2"><section class="pn"><h2>4. Par jour</h2>${days.length?chart+'<div class="scroll"><table><thead><tr>'+th.replace('%s','Date')+'</tr></thead><tbody>'+days.map(([k,E])=>row(k.split('-').reverse().join('/'),E)).join('')+'</tbody></table></div>':noEv}</section>
- <section class="pn"><h2>5. Par tranche horaire</h2><div class="hint">Heure à laquelle l'appel a réellement été passé</div>${hrs.length?'<div class="scroll"><table><thead><tr>'+th.replace('%s','Tranche')+'</tr></thead><tbody>'+hrs.map(([h,E])=>row(h+'h – '+(h+1)+'h',E)).join('')+'</tbody></table></div>':noEv}</section></div>
- <h3 class="sec">Outils</h3><div class="g2"><section class="pn"><h2>Import & export</h2><div class="hint" style="margin-bottom:8px">Importer le fichier Excel des leads (les doublons de numéro sont ignorés).</div><div class="row"><input type="file" id="fx" accept=".xlsx,.xls,.csv"><button class="s" id="ex">Exporter Excel</button></div><div class="row" style="margin-top:8px"><button class="s" id="jx">Exporter le journal (JSON)</button><label class="hint">Fusionner un journal : <input type="file" id="jf" accept=".json"></label></div><div class="hint" id="prog" style="margin-top:6px"></div></section>
- <section class="pn"><h2>Distribution & réglages</h2><div class="hint" style="margin-bottom:8px">${un} lead(s) ouvert(s) non attribué(s). Coche les agents présents puis répartis.</div><div class="row">${ags.map(a=>`<label><input type="checkbox" class="agc" value="${esc(a)}" ${!CFG.agents.length||CFG.agents.includes(a)?'checked':''}> ${esc(a)}</label>`).join('')}</div><div class="row" style="margin-top:8px"><button id="dist">Répartir les non attribués</button><select id="rx"><option value="">Reprendre les leads ouverts de…</option>${ags.map(a=>`<option>${esc(a)}</option>`).join('')}</select><button class="s" id="rdo">Redistribuer</button></div>
- <div class="fl" style="margin-top:10px"><label>Agents (un prénom par ligne)</label><textarea id="al" rows="3">${esc(CFG.agents.join('\n'))}</textarea></div><div class="row" style="margin-top:6px"><div class="fl"><label>Lien d'appel (softphone)</label><select id="sc"><option value="none" ${(CFG.scheme||'none')==='none'?'selected':''}>Aucun : copier le numéro (Eyebeam)</option><option value="tel" ${CFG.scheme==='tel'?'selected':''}>tel:</option><option value="sip" ${CFG.scheme==='sip'?'selected':''}>sip:</option><option value="callto" ${CFG.scheme==='callto'?'selected':''}>callto:</option></select></div><button class="s" id="sv">Enregistrer les réglages</button></div></section></div>`;
- const R=(id,fn)=>{$(id).onchange=fn};
- ['fa','ff','ft'].forEach(id=>R(id,()=>{F={a:$('fa').value,f:$('ff').value,t:$('ft').value};drawMgr()}));
- $('rst').onclick=()=>{F={a:'',f:'',t:''};drawMgr()};
- $('fx').onchange=e=>e.target.files[0]&&importX(e.target.files[0]);
- $('jf').onchange=e=>e.target.files[0]&&importJ(e.target.files[0]);
- $('ex').onclick=exportX;$('jx').onclick=()=>saveFile('journal_leads_'+dkeyOf(Date.now())+'.json',new Blob([JSON.stringify([...LEADS.values()])],{type:'application/json'}));
- $('dist').onclick=()=>distribute(false);$('rdo').onclick=()=>distribute(true);
- $('sv').onclick=async()=>{CFG.agents=$('al').value.split('\n').map(x=>x.trim()).filter(Boolean);CFG.scheme=$('sc').value;await saveCfg();toast('Réglages enregistrés');draw()}}
-async function importX(file){const p=$('prog');try{if(!window.XLSX)throw Error('Bibliothèque Excel non chargée (connexion Internet requise).');
- const wb=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true}),sh=wb.Sheets['Tabelle1']||wb.Sheets[wb.SheetNames[0]],raw=XLSX.utils.sheet_to_json(sh,{defval:'',raw:true});
- const g=(r,...n)=>{for(const k in r)if(n.includes(norm(k)))return r[k];return ''};const seen=new Set(LEADS.keys()),out=[];let dup=0,nop=0;
- for(const r of raw){const ph=dial(g(r,'phone1','telephone','phone'));if(!ph){nop++;continue}const id='p'+ph.slice(1);if(seen.has(id)){dup++;continue}seen.add(id);
-  const raw0=String(g(r,'commentaires','statut','statuts')).trim(),st=classify(raw0),ag=String(g(r,'agent')).trim(),d=pDate(g(r,'timestamp','date'));
-  out.push({id,n:(g(r,'firstname')+' '+g(r,'lastname')).trim(),p:ph,e:String(g(r,'email')),age:String(g(r,'age')),cp:String(g(r,'postcode')),adr:String(g(r,'address1')),hab:String(g(r,'type_habitation')),pv:String(g(r,'current_provider')),fi:String(g(r,'fiber_offer_interest')),el:String(g(r,'fiber_eligibility')),ts:d?d.toISOString():'',ag,st,cm:st?'':raw0,calls:st?[{s:st,by:ag,imp:1,c:raw0!==st?raw0:''}]:[],cs:0,rb:0})}
- let i=0;for(const l of out){await save(l);if(++i%25===0)p.textContent='Import… '+i+' / '+out.length}
- const na=[...new Set(out.map(l=>l.ag).filter(Boolean))].filter(a=>!CFG.agents.includes(a));if(na.length){CFG.agents=[...CFG.agents,...na];await saveCfg()}
- p.textContent='';toast(out.length+' lead(s) importé(s) · '+dup+' doublon(s) ignoré(s)'+(nop?' · '+nop+' sans numéro':''));draw()}catch(e){p.textContent='Erreur : '+e.message}}
-async function importJ(file){try{const arr=JSON.parse(await file.text());let n=0;for(const x of arr){const l=LEADS.get(x.id);if(!l){await save(x);n++;continue}
- const k=c=>c.t+'|'+c.by+'|'+c.s,have=new Set(l.calls.map(k)),add=x.calls.filter(c=>!have.has(k(c)));if(!add.length)continue;
- const calls=[...l.calls,...add].sort((a,b)=>(a.e||a.t||0)-(b.e||b.t||0)),last=calls.at(-1);await save({...l,calls,st:last.s,rb:last.rb||0,cm:last.c||l.cm});n++}toast('Journal fusionné : '+n+' lead(s) mis à jour');draw()}catch(e){toast('Journal illisible')}}
-async function distribute(re){const ch=[...document.querySelectorAll('.agc:checked')].map(x=>x.value);let src;
- if(re){const x=$('rx').value;if(!x)return toast('Choisis l\'agent à reprendre');src=[...LEADS.values()].filter(l=>l.ag===x&&isOpen(l));const i=ch.indexOf(x);if(i>-1)ch.splice(i,1)}else src=[...LEADS.values()].filter(l=>!l.ag&&isOpen(l));
- if(!ch.length||!src.length)return toast(!ch.length?'Coche au moins un agent':'Aucun lead à répartir');
- const load=Object.fromEntries(ch.map(a=>[a,[...LEADS.values()].filter(l=>l.ag===a&&isOpen(l)).length]));
- for(const l of src){const a=ch.sort((x,y)=>load[x]-load[y])[0];load[a]++;await save({...l,ag:a})}toast(src.length+' lead(s) attribué(s)');draw()}
-async function saveFile(name,blob){try{const d=window.claude?.use?await claude.use('downloads'):null;if(d)return await d.save({filename:name,data:blob})}catch(e){}
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4e3)}
-function exportX(){if(!window.XLSX)return toast('Bibliothèque Excel non chargée');const rows=[...LEADS.values()].map(l=>{const lc=l.calls.filter(c=>c.t).at(-1);return{Agent:l.ag,Nom:l.n,Téléphone:l.p,Email:l.e,Age:l.age,'Code postal':l.cp,Habitation:l.hab,Fournisseur:l.pv,'Intérêt fibre':l.fi,'Éligibilité fibre':l.el,'Lead reçu le':l.ts?dstr(l.ts):'',Statut:l.st||'Non traité','Détail':lc?.sr||'',Commentaire:l.cm,"Nb d'appels":l.calls.length,'Dernier appel':lc?dstr(lc.t):'','Rappel prévu':l.rb?dstr(l.rb):''}});
- const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),'Leads');
- const ev=[...LEADS.values()].flatMap(l=>l.calls.filter(c=>c.t).map(c=>({Agent:c.by,Nom:l.n,Téléphone:l.p,'Date et heure':dstr(c.t),Statut:c.s,'Détail':c.sr||'',Commentaire:c.c||'','Durée (min)':c.a&&c.e?Math.round((c.e-c.t)/6e3)/10:''})));
- XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(ev),'Journal des appels');
- saveFile('Suivi_leads_The_Wave_'+dkeyOf(Date.now())+'.xlsx',new Blob([XLSX.write(wb,{type:'array',bookType:'xlsx'})],{type:'application/octet-stream'}))}
-$('me').onchange=e=>{me=e.target.value;try{localStorage.setItem('wave_me',me)}catch(x){}sel=null;dkey='';tab='mine';draw()};
-$('t1').onclick=()=>{tab='mine';$('app').innerHTML='';draw()};$('t2').onclick=()=>{tab='mgr';draw()};
-(async function(){try{if(window.claude&&claude.use){db=await claude.use('db');if(db){const u=await claude.use('user');mgr=u?!!(await u.canEdit()):false}}}catch(e){db=null}
- if(db){db.doc('config/main').onSnapshot(s=>{if(s.exists)CFG={...CFG,...s.data()};draw()},()=>{});db.collection('leads').onSnapshot(s=>{LEADS=new Map(s.docs.map(d=>[d.id,d.data()]));draw()},e=>toast('Lecture impossible ('+e.code+')'))}
- else{try{(JSON.parse(localStorage.getItem('wave_leads')||'[]')).forEach(l=>LEADS.set(l.id,l));CFG={...CFG,...JSON.parse(localStorage.getItem('wave_cfg')||'{}')}}catch(e){}}
- if(mgr&&!LEADS.size)tab='mgr';draw()})();
-</script>
-</body></html>
+  <header>
+    <div><div class="brand">The Wave · Pilotage & appels</div><h1>Gestion des leads</h1></div>
+    <div id="header-actions" class="head-actions"></div>
+  </header>
+  <main id="app" aria-live="polite"><section class="panel empty">Chargement de l’application…</section></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
