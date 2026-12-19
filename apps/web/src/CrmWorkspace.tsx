@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import * as XLSX from 'xlsx'
+import { refreshActiveCsrf } from './lib/security'
 import {
   Archive,
   BarChart3,
@@ -44,7 +45,21 @@ type Overview = {
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init)
-  const payload = await response.json().catch(() => null)
+  let payload = await response.json().catch(() => null)
+  if (response.status === 403 && payload && typeof payload === 'object' && 'message' in payload && String(payload.message).includes('Jeton de sécurité')) {
+    const csrf = await refreshActiveCsrf()
+    const retryHeaders = new Headers(init?.headers)
+    retryHeaders.set('X-CSRF-Token', csrf)
+    const retry = await fetch(path, { ...init, headers: retryHeaders })
+    payload = await retry.json().catch(() => null)
+    if (!retry.ok) {
+      const message = payload && typeof payload === 'object' && 'message' in payload
+        ? String(payload.message)
+        : 'La requête a échoué.'
+      throw new Error(message)
+    }
+    return payload as T
+  }
   if (!response.ok) {
     const message = payload && typeof payload === 'object' && 'message' in payload
       ? String(payload.message)
@@ -70,6 +85,7 @@ export default function CrmWorkspace({ csrf }: { csrf: string }) {
   const [importOpen, setImportOpen] = useState(false)
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)
+  const [importPending, setImportPending] = useState(false)
   const [temporaryPassword, setTemporaryPassword] = useState('')
   const [dncNumbers, setDncNumbers] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('gestionlead-dnc') || '[]') as string[] } catch { return [] }
@@ -198,7 +214,7 @@ export default function CrmWorkspace({ csrf }: { csrf: string }) {
   async function importCampaignFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     if (!file || !selectedCampaign) return
-    setPending(true)
+    setImportPending(true)
     setMessage('')
     try {
       const rows: Record<string, unknown>[] = []
@@ -232,7 +248,7 @@ export default function CrmWorkspace({ csrf }: { csrf: string }) {
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Import impossible.')
     } finally {
-      setPending(false)
+      setImportPending(false)
       event.target.value = ''
     }
   }
@@ -350,7 +366,12 @@ export default function CrmWorkspace({ csrf }: { csrf: string }) {
 
       {importOpen && selectedCampaign && (
         <div className="crm-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setImportOpen(false)}>
-          <div className="crm-modal crm-import-modal"><div className="crm-modal-header"><h2>Importer des leads</h2><button onClick={() => setImportOpen(false)}><X className="size-4" /></button></div><p>{selectedCampaign.name}</p><label className="crm-file-picker"><FileSpreadsheet className="size-5" /><span>Choisir CSV, XLS ou XLSX</span><input type="file" accept=".csv,.tsv,.txt,.xls,.xlsx,text/csv" onChange={(event) => void importCampaignFile(event)} /></label>{pending && <p>Import en cours…</p>}</div>
+          <div className="crm-modal crm-import-modal">
+            <div className="crm-modal-header"><h2>Importer des leads</h2><button type="button" disabled={importPending} onClick={() => setImportOpen(false)}><X className="size-4" /></button></div>
+            <p>{selectedCampaign.name}</p>
+            <label className="crm-file-picker"><FileSpreadsheet className="size-5" /><span>{importPending ? 'Import en cours…' : 'Choisir CSV, XLS ou XLSX'}</span><input type="file" accept=".csv,.tsv,.txt,.xls,.xlsx,text/csv" disabled={importPending} onChange={(event) => void importCampaignFile(event)} /></label>
+            <div className="crm-modal-actions"><button type="button" disabled={importPending} onClick={() => setImportOpen(false)}>Fermer</button></div>
+          </div>
         </div>
       )}
     </div>

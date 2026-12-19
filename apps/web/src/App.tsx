@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import CrmWorkspace from './CrmWorkspace'
 import AgentWorkspace from './agent/AgentWorkspace'
+import { setActiveCsrf } from './lib/security'
 import './App.css'
 
 type Role = 'admin' | 'manager' | 'agent'
@@ -57,6 +58,8 @@ function App() {
       if (!response.ok) throw new Error(messageFrom(payload, 'Impossible de vérifier la session.'))
       const session = payload as SessionReply
       if (session.user) {
+        setActiveCsrf(session.csrf)
+        setFormMessage('')
         setState({ kind: 'authenticated', user: session.user, csrf: session.csrf })
       } else {
         setState(session.setupRequired ? { kind: 'setup' } : { kind: 'login' })
@@ -109,6 +112,8 @@ function App() {
       const payload = await responseJson(response)
       if (!response.ok) throw new Error(messageFrom(payload, 'La demande a échoué.'))
       const result = payload as { user: User; csrf: string }
+      setActiveCsrf(result.csrf)
+      setFormMessage('')
       setState({ kind: 'authenticated', user: result.user, csrf: result.csrf })
     } catch (error) {
       setFormMessage(error instanceof Error ? error.message : 'Une erreur est survenue.')
