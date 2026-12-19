@@ -134,15 +134,18 @@ export class AuthService {
       await queryRunner.release();
     }
 
-    return this.createSession({
-      id: userId,
-      email,
-      name,
-      role: 'admin',
-      password_hash: passwordHash,
-      must_change_password: 0,
-      active: 1,
-    });
+    return this.createSession(
+      {
+        id: userId,
+        email,
+        name,
+        role: 'admin',
+        password_hash: passwordHash,
+        must_change_password: 0,
+        active: 1,
+      },
+      request,
+    );
   }
 
   async listUsers(request: Request) {
@@ -269,7 +272,7 @@ export class AuthService {
     }
 
     this.failedLogins.delete(email);
-    return this.createSession(user);
+    return this.createSession(user, request);
   }
 
   async logout(request: Request): Promise<{ cookie: string }> {
@@ -277,7 +280,7 @@ export class AuthService {
     await this.dataSource.query('DELETE FROM sessions WHERE token_hash = ?', [
       session.tokenHash,
     ]);
-    return { cookie: this.clearCookie() };
+    return { cookie: this.clearCookie(request) };
   }
 
   async changePassword(
@@ -380,7 +383,10 @@ export class AuthService {
     return Number(rows[0]?.count ?? 0);
   }
 
-  private async createSession(user: UserRow): Promise<AuthResponse> {
+  private async createSession(
+    user: UserRow,
+    request?: Request,
+  ): Promise<AuthResponse> {
     const token = randomBytes(32).toString('base64url');
     const csrf = randomBytes(32).toString('base64url');
     const expiresAt = Date.now() + SESSION_TTL_MS;
@@ -391,7 +397,7 @@ export class AuthService {
     return {
       user: this.safeUser(user),
       csrf,
-      cookie: this.sessionCookie(token),
+      cookie: this.sessionCookie(token, request),
     };
   }
 
@@ -481,25 +487,40 @@ export class AuthService {
       if (required) throw new ForbiddenException('L’origine de la requête est requise.');
       return;
     }
-    const configuredOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:5173';
     try {
-      if (new URL(origin).origin !== new URL(configuredOrigin).origin) {
-        throw new ForbiddenException('Origine de requête non autorisée.');
+      const parsedOrigin = new URL(origin);
+      const configuredOrigin = process.env.WEB_ORIGIN?.trim();
+      if (configuredOrigin) {
+        if (parsedOrigin.origin === new URL(configuredOrigin).origin) return;
       }
+      const forwardedHost = request.headers['x-forwarded-host'];
+      const hostHeader = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) || request.headers.host;
+      if (hostHeader && parsedOrigin.host === hostHeader) return;
+      if (!configuredOrigin && (parsedOrigin.hostname === 'localhost' || parsedOrigin.hostname === '127.0.0.1')) return;
+      throw new ForbiddenException('Origine de requête non autorisée.');
     } catch (error) {
       if (error instanceof ForbiddenException) throw error;
       throw new ForbiddenException('Origine de requête invalide.');
     }
   }
 
-  private sessionCookie(token: string): string {
-    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-    return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1000}${secure}`;
+  private isSecureRequest(request?: Request): boolean {
+    if (process.env.NODE_ENV === 'production') return true;
+    const forwardedProto = request?.headers?.['x-forwarded-proto'];
+    const proto = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
+    return Boolean(request?.secure || proto === 'https');
   }
 
-  private clearCookie(): string {
-    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-    return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`;
+  private sessionCookie(token: string, request?: Request): string {
+    const secure = this.isSecureRequest(request);
+    const attrs = secure ? '; SameSite=None; Secure' : '; SameSite=Lax';
+    return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly${attrs}; Max-Age=${SESSION_TTL_MS / 1000}`;
+  }
+
+  private clearCookie(request?: Request): string {
+    const secure = this.isSecureRequest(request);
+    const attrs = secure ? '; SameSite=None; Secure' : '; SameSite=Lax';
+    return `${SESSION_COOKIE}=; Path=/; HttpOnly${attrs}; Max-Age=0`;
   }
 
   private async rollbackIfActive(queryRunner: ReturnType<DataSource['createQueryRunner']>) {

@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InitialSchema1766150000000 } from './database/initial-schema.migration.js';
@@ -22,9 +23,11 @@ import { Campaigns1766351000000 } from './database/campaigns.migration.js';
 import { CampaignsController } from './campaigns/campaigns.controller.js';
 import { CampaignsService } from './campaigns/campaigns.service.js';
 
+const moduleDir = dirname(fileURLToPath(import.meta.url));
 const databasePath = resolve(
-  process.cwd(),
-  process.env.DATABASE_PATH ?? '../../.data/gestionlead-v2.sqlite',
+  process.env.DATABASE_PATH
+    ? resolve(process.cwd(), process.env.DATABASE_PATH)
+    : resolve(moduleDir, '../../../.data/gestionlead-v2.sqlite'),
 );
 mkdirSync(dirname(databasePath), { recursive: true });
 

@@ -12,7 +12,7 @@ import { AgentRealtimeService } from './agent-realtime.service.js';
 
 @WebSocketGateway({
   cors: {
-    origin: process.env.WEB_ORIGIN || 'http://localhost:5173',
+    origin: process.env.WEB_ORIGIN ? process.env.WEB_ORIGIN : true,
     credentials: true,
   },
 })
